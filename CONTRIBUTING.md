@@ -20,6 +20,14 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
   ```
   `PERF=1 BROWSERS=chromium CONCURRENCY=1` measures the main-thread cost of each scenario on a slowed-down CPU instead (see `run.mjs`). Animate only `transform` and `opacity`: anything else (width, box-shadow, …) makes the browser lay out or repaint 60 times a second.
 
+  Visual regression: the screenshots are deterministic (the clock is frozen at `NOW`, default 2026-06-15 10:30 in Berlin, in the page and in the test data; `Math.random` is seeded; animations and transitions stop; fonts and images are loaded), so unchanged code gives the same pixels. Before a change, store the current look as reference images, then run again after the change:
+  ```
+  docker run --rm -v "$PWD":/app -w /app/test/layout mcr.microsoft.com/playwright:v1.49.1-noble \
+    sh -c "npm i --no-audit --no-fund --silent && TYPES=weather UPDATE_BASELINE=1 node run.mjs"
+  # … change something, then the same command without UPDATE_BASELINE=1
+  ```
+  Each screenshot is compared to its reference (pixelmatch, anti-aliasing ignored). Scenarios that look different are listed as `visual-change` with the share of changed pixels, separately from the layout errors (they do not fail the run); `<scenario>.diff.png` marks the changed pixels in red, and `test/layout/out/report.html` shows reference, new and diff side by side. A scenario without a reference image is only counted. The reference images live in `test/layout/baseline/` and are **not committed**: a full set is ~2,400 PNGs, every intended design change would rewrite hundreds of them in the git history, and they only match pixel for pixel in the same Playwright image anyway. Make them from the code you start from (e.g. `main`), on your machine. Changes of up to 25 pixels are ignored (Chromium now and then rasterises a few edge pixels differently from one run to the next; `VISUAL_PIXELS` changes that), `VISUAL_TOLERANCE=0.05` ignores changes up to that many percent of the pixels, `BASELINE=` picks another reference folder, `NOW=real` uses the real clock (no comparison).
+
 ## Guidelines
 
 - **Keep the Pi 3 in mind.** The mirror front end is plain JavaScript on purpose: no frameworks, few timers, no heavy animations.
