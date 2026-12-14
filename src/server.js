@@ -47,6 +47,7 @@ import { f1 } from './providers/f1.js';
 import { transit, searchStops } from './providers/transit.js';
 import { flights } from './providers/flights.js';
 import { runAssistant, resetSession } from './assistant.js';
+import { sampleData, notSetUp } from './samples.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 8080);
@@ -286,9 +287,16 @@ admin.post('/preview-data', async (req, res) => {
   const mod = normalizeConfig({ ...cfg, modules: [posted] }).modules[0];
   const provider = mod && providers[mod.type];
   if (!provider) return res.json({ ok: true, data: {} });
+  // ?sample=1 (live preview): a module that is not set up yet shows sample data instead of an error
+  const sample = async (reason) => {
+    const data = req.query.sample ? await sampleData(mod, cfg.general).catch(() => null) : null;
+    return data && res.json({ ok: true, sample: true, reason, fetchedAt: new Date().toISOString(), data });
+  };
+  if (notSetUp(mod) && (await sample(null))) return;
   try {
     res.json({ ok: true, fetchedAt: new Date().toISOString(), data: await provider(mod.settings, cfg, mod) });
   } catch (err) {
+    if (await sample(err.message)) return;
     res.status(502).json({ ok: false, error: err.message });
   }
 });

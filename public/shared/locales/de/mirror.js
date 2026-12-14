@@ -79,4 +79,5 @@ export default {
   "Violent showers": "Heftige Schauer",
   "Week {n}": "Kalenderwoche {n}",
   "Yesterday": "Gestern",
+  "Sample data – not set up yet": "Beispieldaten – noch nicht eingerichtet",
 };

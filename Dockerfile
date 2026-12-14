@@ -35,6 +35,8 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY src ./src
 COPY public ./public
+# sample data for the admin's live preview (modules not set up yet)
+COPY test/layout/fixtures ./test/layout/fixtures
 COPY --from=admin /build/public/admin ./public/admin
 
 # Build info shown in the admin panel. CI passes MM_COMMIT/MM_BUILD_DATE; for local

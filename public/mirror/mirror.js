@@ -144,7 +144,7 @@ async function loadData(inst) {
   inst.lastFetch = Date.now();
   try {
     const res = preview
-      ? await fetch('/api/admin/preview-data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ module: inst.mod }) })
+      ? await fetch('/api/admin/preview-data?sample=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ module: inst.mod }) })
       : await fetch(`/api/module/${encodeURIComponent(inst.mod.id)}/data`, { cache: 'no-store' });
     const json = await res.json();
     if (!json.ok) throw new Error(json.error || `HTTP ${res.status}`);
@@ -154,6 +154,7 @@ async function loadData(inst) {
     // Unchanged data → no re-render (no flicker); the first data fades in.
     inst.lastData = json.data;
     staleBadge(inst);
+    sampleBadge(inst, json.sample && (json.reason || true));
     applyContent(inst);
     if (config.pages.some((p) => p.showWhen === inst.mod.id)) {
       clearTimeout(pagesTimer);
@@ -193,6 +194,21 @@ async function loadData(inst) {
 
 // "As of 14:32" on modules whose data could not be refreshed for a while.
 const STALE_MS = 10 * 60 * 1000;
+// Admin preview: the module is not set up yet and shows sample data – say so.
+function sampleBadge(inst, sample) {
+  let el = inst.wrap.querySelector(':scope > .sample-badge');
+  if (!sample) return el?.remove();
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'sample-badge';
+    // above the content: long modules are cut off at the bottom of their area
+    inst.wrap.insertBefore(el, inst.wrap.querySelector(':scope > .mod-body'));
+  }
+  const t = translator(langOf(config.general.locale));
+  el.textContent = t('Sample data – not set up yet');
+  el.title = typeof sample === 'string' ? t(sample) : '';
+}
+
 function staleBadge(inst) {
   const at = inst.lastData === undefined ? 0 : inst.dataAt;
   const old = at && Date.now() - at > STALE_MS;
