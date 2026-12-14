@@ -23,10 +23,11 @@ import nightsky from './modules/nightsky.js';
 import pistatus from './modules/pistatus.js';
 import network from './modules/network.js';
 import github from './modules/github.js';
+import traccar from './modules/traccar.js';
 import f1 from './f1.js';
 import transitClock from './transit-clock.js';
 import layout from './layout.js';
 import wasteService from './waste-service.js';
 
 // Module dictionaries first, so the core wording wins on duplicates.
-export default { ...github, ...countdown, ...parcels, ...airpollen, ...energy, ...nowplaying, ...status, ...bikes, ...nightsky, ...pistatus, ...network, ...news, ...homeassistant, ...tasks, ...fuel, ...sky, ...football, ...calendar, ...flights, ...transitClock, ...layout, ...wasteService, ...f1, ...schema, ...mirror, ...server, ...admin, ...auth };
+export default { ...traccar, ...github, ...countdown, ...parcels, ...airpollen, ...energy, ...nowplaying, ...status, ...bikes, ...nightsky, ...pistatus, ...network, ...news, ...homeassistant, ...tasks, ...fuel, ...sky, ...football, ...calendar, ...flights, ...transitClock, ...layout, ...wasteService, ...f1, ...schema, ...mirror, ...server, ...admin, ...auth };

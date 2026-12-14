@@ -1,0 +1,49 @@
+/* Traccar: map on top, one line per device below */
+.mod-traccar { width: 100%; container-type: inline-size; }
+.mod-traccar .trc { text-align: left; }
+.mod-traccar .trc-map { height: 13em; border-radius: 1vmin; overflow: hidden; margin-bottom: .7em; }
+.mod-traccar .trc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .55em; }
+.mod-traccar .trc-dev { display: flex; align-items: baseline; gap: .55em; min-width: 0; }
+.mod-traccar .trc-dot { flex: none; width: .55em; height: .55em; border-radius: 50%; background: var(--dim); transform: translateY(-.1em); }
+.mod-traccar .st-online .trc-dot { background: var(--ok, #4ade80); }
+.mod-traccar .st-offline .trc-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
+.mod-traccar .trc-main { min-width: 0; flex: 1 1 auto; }
+.mod-traccar .trc-name { font-weight: 400; overflow-wrap: anywhere; }
+.mod-traccar .st-offline .trc-name { color: var(--dim); }
+.mod-traccar .trc-where { display: flex; align-items: baseline; gap: .35em; font-size: .9em; min-width: 0; }
+.mod-traccar .trc-where .ico { flex: none; width: .95em; height: .95em; transform: translateY(.12em); color: var(--dim); }
+.mod-traccar .trc-where > span { min-width: 0; overflow-wrap: anywhere; }
+.mod-traccar .trc-home { color: var(--accent); }
+.mod-traccar .trc-extra { display: flex; flex-wrap: wrap; gap: 0 .8em; margin-top: .1em; }
+.mod-traccar .trc-bat { display: inline-flex; align-items: center; gap: .25em; white-space: nowrap; }
+.mod-traccar .trc-bat .ico { width: 1.1em; height: 1.1em; }
+.mod-traccar .trc-bat.low { color: var(--severe); }
+/* names on the map */
+.trc-label span {
+  position: absolute; left: 9px; top: -7px; white-space: nowrap; font-size: 12px; line-height: 1.1; color: #fff;
+  max-width: 10em; overflow: hidden; text-overflow: ellipsis; /* long device names */
+  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000;
+}
+
+/* the list follows the area's alignment in right and centre areas, entries stay left-aligned */
+.region[data-region$='right'] .mod-traccar .trc-list,
+.region[data-region$='center'] .mod-traccar .trc-list,
+.region[data-region$='bar'] .mod-traccar .trc-list { width: fit-content; max-width: 100%; }
+.region[data-region$='right'] .mod-traccar .trc-list { margin-left: auto; }
+.region[data-region$='center'] .mod-traccar .trc-list, .region[data-region$='bar'] .mod-traccar .trc-list { margin-left: auto; margin-right: auto; }
+
+/* "fill" height: the map takes the room the list leaves */
+.module.fill.mod-traccar > .mod-body { display: flex; flex-direction: column; }
+.module.fill.mod-traccar .trc.has-map { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.module.fill.mod-traccar .trc-map { flex: 1 1 13em; height: auto; min-height: 6em; }
+.module.fill.mod-traccar .trc-list { flex: none; }
+
+/* narrow columns: a smaller map; half width in portrait: smaller text */
+@container (max-width: 16em) {
+  .mod-traccar .trc-map { height: 9em; }
+  .mod-traccar .trc-where { font-size: .85em; }
+}
+@container (max-width: 10em) {
+  .mod-traccar .trc-dev { gap: .35em; }
+  .mod-traccar .trc-extra { gap: 0 .5em; }
+}

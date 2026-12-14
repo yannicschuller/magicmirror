@@ -23,6 +23,10 @@ export const CONDITIONS = {
     label: 'Only show while music is playing',
     test: (d) => !!d.item?.playing,
   },
+  traccar: {
+    label: 'Only show while a device is away from home',
+    test: (d) => (d.devices || []).some((x) => x.position && !x.atHome),
+  },
   energy: {
     label: 'Only show when electricity is cheap right now',
     test: (d) => d.current?.level === 'cheap',

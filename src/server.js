@@ -41,6 +41,7 @@ import { provider as nightsky } from './providers/nightsky.js';
 import { provider as pistatus } from './providers/pistatus.js';
 import { provider as network } from './providers/network.js';
 import { provider as github } from './providers/github.js';
+import { provider as traccar } from './providers/traccar.js';
 import { waste, wasteAdminRouter } from './providers/waste.js';
 import { f1 } from './providers/f1.js';
 import { transit, searchStops } from './providers/transit.js';
@@ -68,6 +69,7 @@ const providers = {
   pistatus,
   network,
   github,
+  traccar,
   calendar,
   waste,
   f1,
