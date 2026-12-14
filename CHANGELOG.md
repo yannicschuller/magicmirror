@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New module: Tracearr – who is watching what on Jellyfin, Plex or Emby right now (poster, viewer, device, direct play / transcode, progress) and today's plays
+- Layout tests: screenshot comparison with local reference images (`UPDATE_BASELINE=1`), diff images and an HTML report
 - AI assistant in the admin: describe pages in your own words and Claude sets up pages, modules and display settings (own API key under *General → AI assistant*; Opus 5.5, Sonnet 5.5 or Haiku 5.5). Changes arrive unsaved and can be undone; secrets are never shown to it; each answer shows its approximate cost
 - Admin preview: modules that are not set up yet show sample data (marked as such) instead of an error
 - Layout: narrow side columns and half width work for every module – tables, lists and clocks shrink, wrap or drop minor columns instead of sticking out; a "fill" module no longer overlaps half-width modules below it or gets squeezed to its title; content taller than its area is cut at the bottom, not the top (WebKit)
