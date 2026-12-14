@@ -363,4 +363,11 @@ export default {
   "With the height \"As much space as possible\", the module shows as many events as fit (within \"days ahead\").": "Mit der Höhe „So viel Platz wie möglich“ zeigt das Modul so viele Termine, wie hineinpassen (innerhalb von „Tage im Voraus“).",
   "Work": "Arbeit",
   "Zoom level": "Zoomstufe",
+  "AI assistant": "KI-Assistent",
+  "Claude API key": "Claude-API-Key",
+  "Create a key at platform.claude.com (API keys). Each request is billed to your Anthropic account. The assistant sees your pages and modules without passwords, tokens or private URLs.": "Einen Key erstellst du unter platform.claude.com (API Keys). Jede Anfrage wird über dein Anthropic-Konto abgerechnet. Der Assistent sieht deine Seiten und Module ohne Passwörter, Tokens und private URLs.",
+  "Claude Opus 5.5 (best results)": "Claude Opus 5.5 (beste Ergebnisse)",
+  "Claude Sonnet 5.5 (faster, cheaper)": "Claude Sonnet 5.5 (schneller, günstiger)",
+  "Claude Haiku 5.5 (fastest, cheapest)": "Claude Haiku 5.5 (am schnellsten, am günstigsten)",
+  "Model": "Modell",
 };

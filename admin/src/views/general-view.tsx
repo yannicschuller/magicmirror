@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, Bell, Clock, Monitor, Moon, Palette, Radar, Settings2 } from 'lucide-react';
+import { Archive, Bell, Bot, Clock, Monitor, Moon, Palette, Radar, Settings2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FieldsForm } from '@/components/fields';
@@ -8,7 +8,7 @@ import { useStore } from '@/lib/store';
 import { SystemCard } from './system-card';
 import { useActiveTabVisible } from '@/lib/use-active-tab-visible';
 
-const ICONS: Record<string, typeof Clock> = { basics: Settings2, look: Palette, pages: Clock, night: Moon, system: Monitor, sensors: Radar, notify: Bell, backup: Archive };
+const ICONS: Record<string, typeof Clock> = { basics: Settings2, look: Palette, pages: Clock, night: Moon, system: Monitor, sensors: Radar, notify: Bell, backup: Archive, assistant: Bot };
 const DESCRIPTIONS: Record<string, string> = {
   basics: 'Name, location, time zone and language of the mirror.',
   look: 'Font, colours, margins and orientation.',
@@ -18,6 +18,7 @@ const DESCRIPTIONS: Record<string, string> = {
   sensors: 'Presence and ambient light from Home Assistant.',
   notify: 'Messages on the mirror from automations and ntfy.',
   backup: 'Nightly backups on the Pi, a USB stick, a network share or WebDAV.',
+  assistant: 'Set up pages and modules by describing them – with Claude by Anthropic and your own API key.',
 };
 export const TAB_KEY = 'mm.general.tab';
 export const TAB_EVENT = 'mm-general-tab'; // the settings search switches tabs

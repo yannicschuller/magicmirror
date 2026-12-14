@@ -1,0 +1,270 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
+import { Bot, Check, Loader2, Minus, Pencil, Plus, RotateCcw, Send, Settings2, Sparkles, Undo2, X } from 'lucide-react';
+import { cn } from 'cn';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { errorMessage } from '@/lib/api';
+import { useStore } from '@/lib/store';
+import { TAB_EVENT, TAB_KEY } from '@/views/general-view';
+import type { Module, Page } from '@/lib/shared';
+
+type Change = { kind: 'add' | 'update' | 'remove'; what: 'page' | 'module'; name: string };
+type Turn = {
+  role: 'user' | 'assistant';
+  text: string;
+  changes?: Change[];
+  error?: boolean;
+  /** pages and modules before this turn's changes – for "Undo" */
+  before?: string;
+};
+
+const EXAMPLES = [
+  'A morning page with the weather, my calendar and the next departures from my stop',
+  'An evening page with a large clock and tomorrow\'s weather',
+  'Add the waste collection to every page, bottom right',
+  'Make the calendar on the first page use the full height',
+];
+
+const ICONS = { add: Plus, update: Pencil, remove: Minus };
+
+/** AI assistant: describe pages in plain words, Claude sets them up as unsaved changes. */
+export function AssistantButton() {
+  const { t } = useStore();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={() => setOpen(true)} title={t('AI assistant')}>
+        <Bot />
+        <span className="max-lg:sr-only">{t('Assistant')}</span>
+      </Button>
+      {open && <AssistantPanel onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function AssistantPanel({ onClose }: { onClose: () => void }) {
+  const { cfg, touch, t, lang, setView } = useStore();
+  const [turns, setTurns] = useState<Turn[]>(() => saved.turns);
+  const [steps, setSteps] = useState<Change[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sessionRef = useRef<string | null>(saved.sessionId);
+  const listRef = useRef<HTMLDivElement>(null);
+  const hasKey = !!cfg.general.assistantApiKey;
+
+  // the conversation survives closing the panel (not a reload)
+  useEffect(() => {
+    saved.turns = turns;
+  }, [turns]);
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+  }, [turns, steps]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
+
+  const snapshot = () => JSON.stringify({ pages: cfg.pages, modules: cfg.modules });
+  const restore = (json: string) => {
+    const s = JSON.parse(json) as { pages: Page[]; modules: Module[] };
+    cfg.pages = s.pages;
+    cfg.modules = s.modules;
+    touch();
+  };
+
+  const send = async (message = text) => {
+    const msg = message.trim();
+    if (!msg || busy) return;
+    setText('');
+    setTurns((x) => [...x, { role: 'user', text: msg }]);
+    setSteps([]);
+    setBusy(true);
+    const before = snapshot();
+    try {
+      const res = await fetch('/api/admin/assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: msg, sessionId: sessionRef.current, config: cfg, lang }),
+      });
+      if (res.status === 401) {
+        location.href = '/admin/';
+        return;
+      }
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      // NDJSON: progress lines, then "done" or "error"
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let final: any = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          if (!line) continue;
+          const ev = JSON.parse(line);
+          if (ev.type === 'step') setSteps((x) => [...x, ev.change]);
+          else final = ev;
+        }
+      }
+      if (!final) throw new Error('The connection was interrupted.');
+      if (final.type === 'error') throw new Error(final.error);
+      sessionRef.current = saved.sessionId = final.sessionId;
+      if (final.config) {
+        cfg.pages = final.config.pages;
+        cfg.modules = final.config.modules;
+        touch();
+        toast.success(t('Changes applied – check them and save.'));
+      }
+      setTurns((x) => [...x, { role: 'assistant', text: final.reply || t('Done.'), changes: final.changes, before: final.config ? before : undefined }]);
+    } catch (err) {
+      setTurns((x) => [...x, { role: 'assistant', text: t(errorMessage(err)), error: true }]);
+    } finally {
+      setSteps([]);
+      setBusy(false);
+    }
+  };
+
+  const openSettings = () => {
+    try {
+      localStorage.setItem(TAB_KEY, 'assistant');
+    } catch {
+      /* storage unavailable */
+    }
+    onClose();
+    setView('general');
+    window.dispatchEvent(new CustomEvent(TAB_EVENT, { detail: 'assistant' }));
+  };
+
+  const reset = () => {
+    if (sessionRef.current) fetch(`/api/admin/assistant/${encodeURIComponent(sessionRef.current)}`, { method: 'DELETE' }).catch(() => {});
+    sessionRef.current = saved.sessionId = null;
+    setTurns([]);
+  };
+
+  // portal: the header's backdrop blur would otherwise be the frame of "fixed"
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div role="dialog" aria-label={t('AI assistant')} className="flex h-full w-full max-w-md flex-col border-l bg-popover shadow-2xl">
+        <div className="flex items-center gap-2 border-b px-4 py-3">
+          <Bot className="size-5 text-primary" />
+          <h2 className="flex-1 font-semibold">{t('AI assistant')}</h2>
+          {turns.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={reset} disabled={busy} title={t('New conversation')}>
+              <RotateCcw />
+              <span className="max-sm:sr-only">{t('New')}</span>
+            </Button>
+          )}
+          <Button variant="ghost" size="icon" className="size-8" onClick={onClose} disabled={busy} title={t('Close')}>
+            <X />
+          </Button>
+        </div>
+
+        <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+          {!hasKey && (
+            <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
+              <p>{t('The assistant uses Claude by Anthropic with your own API key.')}</p>
+              <Button size="sm" variant="outline" onClick={openSettings}>
+                <Settings2 />
+                {t('Enter the API key under General → AI assistant')}
+              </Button>
+            </div>
+          )}
+          {turns.length === 0 && (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                {t('Describe what the mirror should show – the assistant creates pages and modules for you. You check the changes and save them yourself.')}
+              </p>
+              <div className="flex flex-col gap-1.5">
+                {EXAMPLES.map((x) => (
+                  <button key={x} type="button" disabled={busy || !hasKey} onClick={() => send(t(x))}
+                    className="flex items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/60 disabled:opacity-50">
+                    <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+                    {t(x)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {turns.map((x, i) => (
+            <div key={i} className={cn('flex', x.role === 'user' && 'justify-end')}>
+              <div className={cn('max-w-[90%] rounded-xl px-3 py-2 text-sm',
+                x.role === 'user' ? 'bg-primary text-primary-foreground' : x.error ? 'border border-destructive/40 bg-destructive/10' : 'bg-muted')}>
+                <p className="whitespace-pre-wrap">{x.text}</p>
+                {!!x.changes?.length && <ChangeList changes={x.changes} />}
+                {x.before && (
+                  <Button size="sm" variant="ghost" className="mt-1 -ml-2 h-7 text-muted-foreground" disabled={busy}
+                    onClick={() => { restore(x.before!); setTurns((all) => all.map((y) => (y === x ? { ...y, before: undefined, text: `${y.text}\n\n${t('(Undone)')}` } : y))); }}>
+                    <Undo2 />
+                    {t('Undo these changes')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+          {busy && (
+            <div className="rounded-xl bg-muted px-3 py-2 text-sm">
+              <p className="flex items-center gap-2 text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                {t('The assistant is working …')}
+              </p>
+              {steps.length > 0 && <ChangeList changes={steps} />}
+            </div>
+          )}
+        </div>
+
+        <form className="flex items-end gap-2 border-t p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <Textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder={t('e.g. a page for the evening with …')}
+            className="max-h-40 min-h-10"
+            disabled={busy || !hasKey}
+            aria-label={t('Message to the assistant')}
+          />
+          <Button type="submit" size="icon" disabled={busy || !hasKey || !text.trim()} title={t('Send')}>
+            {busy ? <Loader2 className="animate-spin" /> : <Send />}
+          </Button>
+        </form>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function ChangeList({ changes }: { changes: Change[] }) {
+  const { t } = useStore();
+  const label = (c: Change) =>
+    t(`${{ add: 'Added', update: 'Changed', remove: 'Removed' }[c.kind]} ${c.what}: {name}`, { name: c.name });
+  return (
+    <ul className="mt-2 space-y-0.5 border-t border-foreground/10 pt-2 text-xs">
+      {changes.map((c, i) => {
+        const Icon = ICONS[c.kind] || Check;
+        return (
+          <li key={i} className="flex items-center gap-1.5">
+            <Icon className={cn('size-3.5 shrink-0', c.kind === 'remove' ? 'text-destructive' : 'text-primary')} />
+            <span className="truncate">{label(c)}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// conversation kept while the admin is open (the panel itself unmounts when closed)
+const saved: { turns: Turn[]; sessionId: string | null } = { turns: [], sessionId: null };

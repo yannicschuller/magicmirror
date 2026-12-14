@@ -437,6 +437,7 @@ export const GENERAL_GROUPS = [
   { id: 'sensors', label: 'Sensors' },
   { id: 'notify', label: 'Notifications' },
   { id: 'backup', label: 'Backup' },
+  { id: 'assistant', label: 'AI assistant' },
 ];
 
 export const GENERAL_FIELDS = [
@@ -538,6 +539,14 @@ export const GENERAL_FIELDS = [
   { group: 'backup', key: 'backupWebdavPassword', label: 'Password / app password', type: 'text', default: '', secret: true, showIf: { backupWebdav: true } },
   { group: 'system', key: 'controlToken', label: 'Token for the control API (Homey, Shortcuts, Home Assistant …)', type: 'text', default: '', secret: true, generate: true,
     help: 'Switch the screen, change pages or shut down via HTTP: <mirror address>/api/control/… with the header "Authorization: Bearer <this token>" (or ?token=… for tools without headers). Commands: screen/on, screen/off, screen/night, screen/auto (optionally ?minutes=60), page/next, page/prev, page/<page name>, page/hold, page/resume, reload, power/shutdown, power/reboot, status. Empty = API off. Changing the token locks out old automations.' },
+  // AI assistant in the admin (sets up pages and modules from a description)
+  { group: 'assistant', key: 'assistantApiKey', label: 'Claude API key', type: 'text', default: '', secret: true, placeholder: 'sk-ant-…',
+    help: 'Create a key at platform.claude.com (API keys). Each request is billed to your Anthropic account. The assistant sees your pages and modules without passwords, tokens or private URLs.' },
+  { group: 'assistant', key: 'assistantModel', label: 'Model', type: 'select', default: 'claude-opus-5-5', options: [
+    { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 (best results)' },
+    { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (faster, cheaper)' },
+    { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest, cheapest)' },
+  ] },
 ];
 
 export function uid(prefix = 'm') {

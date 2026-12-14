@@ -46,6 +46,7 @@ import { waste, wasteAdminRouter } from './providers/waste.js';
 import { f1 } from './providers/f1.js';
 import { transit, searchStops } from './providers/transit.js';
 import { flights } from './providers/flights.js';
+import { runAssistant, resetSession } from './assistant.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 8080);
@@ -290,6 +291,33 @@ admin.post('/preview-data', async (req, res) => {
   } catch (err) {
     res.status(502).json({ ok: false, error: err.message });
   }
+});
+
+// AI assistant: one message → Claude changes pages/modules of the posted (unsaved) config.
+// Streams progress as NDJSON lines: { type: 'step', change } …, then { type: 'done', … } or { type: 'error' }.
+admin.post('/assistant', async (req, res) => {
+  const { text, sessionId, config, lang } = req.body || {};
+  if (!String(text || '').trim()) return res.status(400).json({ error: 'Please describe what you would like.' });
+  if (!config || !Array.isArray(config.pages) || !Array.isArray(config.modules)) return res.status(400).json({ error: 'Invalid configuration' });
+  // the saved key works even when the posted working copy has none yet
+  const cfg = { ...config, general: { ...config.general, assistantApiKey: config.general?.assistantApiKey || getConfig().general.assistantApiKey } };
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  const send = (obj) => {
+    res.write(`${JSON.stringify(obj)}\n`);
+    res.flush?.(); // compression (eco mode) would hold the lines back
+  };
+  try {
+    const out = await runAssistant({ config: cfg, sessionId, text: String(text).slice(0, 4000), adminLang: lang, onEvent: send });
+    send({ type: 'done', ...out });
+  } catch (err) {
+    send({ type: 'error', error: err.message, changes: err.changes || [] });
+  }
+  res.end();
+});
+admin.delete('/assistant/:id', (req, res) => {
+  resetSession(req.params.id);
+  res.json({ ok: true });
 });
 
 admin.get('/health', (req, res) => res.json(healthReport(getConfig())));

@@ -48,4 +48,13 @@ export default {
   "Aircraft map \"{name}\" refreshes every {s} s. 5 s or more saves CPU on this device.": "Flugzeugkarte „{name}“ aktualisiert alle {s} s. Ab 5 s spart das auf diesem Gerät CPU.",
   "Page \"{page}\" shows {n} modules ({heavy} map/camera). If the mirror feels slow, spread them over more pages.": "Seite „{page}“ zeigt {n} Module ({heavy} Karte/Kamera). Wenn der Spiegel träge wirkt, verteile sie auf mehr Seiten.",
   "Everything looks fine for this device.": "Für dieses Gerät sieht alles gut aus.",
+  "Please describe what you would like.": "Beschreibe bitte, was du möchtest.",
+  "Please enter a Claude API key in General → AI assistant first.": "Bitte trage zuerst unter Allgemein → KI-Assistent einen Claude-API-Key ein.",
+  "The Claude API key is not valid.": "Der Claude-API-Key ist ungültig.",
+  "The Claude API key may not use this model.": "Mit diesem Claude-API-Key ist dieses Modell nicht nutzbar.",
+  "Too many requests to Claude – try again in a minute.": "Zu viele Anfragen an Claude – versuche es in einer Minute noch einmal.",
+  "Claude cannot be reached – is the mirror online?": "Claude ist nicht erreichbar – ist der Spiegel online?",
+  "The assistant declined this request.": "Der Assistent hat diese Anfrage abgelehnt.",
+  "The answer was too long – please ask for less at once.": "Die Antwort wurde zu lang – bitte frag nach weniger auf einmal.",
+  "The assistant needed too many steps and stopped – the changes so far are kept.": "Der Assistent brauchte zu viele Schritte und hat aufgehört – die Änderungen bis hierhin bleiben erhalten.",
 };

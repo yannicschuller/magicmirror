@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runAssistant, runTool, TOOLS, SYSTEM } from '../src/assistant.js';
+import { defaultConfig, MODULE_TYPES } from '../public/shared/modules.js';
+
+const cfg = () => {
+  const c = defaultConfig('de-DE');
+  c.general.assistantApiKey = 'sk-ant-test';
+  return c;
+};
+
+// A fake Claude: answers each request with the next scripted response and records requests.
+function fakeClient(responses) {
+  const requests = [];
+  return {
+    requests,
+    beta: {
+      messages: {
+        create: async (req) => {
+          requests.push(JSON.parse(JSON.stringify(req)));
+          const next = responses.shift();
+          if (!next) throw new Error('no more scripted responses');
+          return next;
+        },
+      },
+    },
+  };
+}
+const toolUse = (id, name, input) => ({ type: 'tool_use', id, name, input });
+
+test('tools are well-formed and the system prompt lists every module type', () => {
+  for (const t of TOOLS) {
+    assert.equal(t.input_schema.type, 'object');
+    assert.ok(t.description.length > 10, t.name);
+  }
+  for (const type of Object.keys(MODULE_TYPES)) assert.ok(SYSTEM.includes(`- ${type}:`), type);
+});
+
+test('get_layout hides secret settings', async () => {
+  const work = cfg();
+  const cal = work.modules.find((m) => m.type === 'calendar');
+  cal.settings.calendars = [{ ...cal.settings.calendars?.[0], url: 'https://secret.example/ical?token=abc', name: 'Privat' }];
+  const { result } = await runTool('get_layout', {}, work);
+  const shown = JSON.stringify(result);
+  assert.ok(!shown.includes('secret.example'));
+  assert.ok(!shown.includes('sk-ant-test'));
+  assert.ok(result.pages.length >= 1 && result.modules.length >= 1);
+});
+
+test('add_page / add_module / update_module / remove_module change the working copy', async () => {
+  const work = cfg();
+  const { result: page } = await runTool('add_page', { name: 'Morgens', duration: 60 }, work);
+  const { result: mod, change } = await runTool('add_module', { type: 'weather', region: 'top_right', pages: [page.id], width: 'half', height: 'fill', settings: { layout: 'compact', nope: 1 } }, work);
+  assert.equal(change.kind, 'add');
+  assert.deepEqual(mod.ignoredSettings, ['nope (unknown)']);
+  const m = work.modules.find((x) => x.id === mod.id);
+  assert.equal(m.region, 'top_right');
+  assert.deepEqual(m.pages, [page.id]);
+  assert.equal(m.width, 'half');
+  assert.equal(m.height, 'fill');
+  assert.equal(m.settings.layout, 'compact');
+  await runTool('update_module', { id: mod.id, settings: { forecastDays: 3 }, region: 'middle_center' }, work);
+  assert.equal(m.settings.forecastDays, 3);
+  assert.equal(m.settings.layout, 'compact', 'other settings stay');
+  assert.equal(m.region, 'middle_center');
+  await runTool('remove_module', { id: mod.id }, work);
+  assert.ok(!work.modules.some((x) => x.id === mod.id));
+});
+
+test('invalid input is refused, secret settings cannot be set', async () => {
+  const work = cfg();
+  await assert.rejects(runTool('add_module', { type: 'nope', region: 'top_left', pages: ['*'] }, work), /unknown module type/);
+  await assert.rejects(runTool('add_module', { type: 'clock', region: 'somewhere', pages: ['*'] }, work), /unknown area/);
+  await assert.rejects(runTool('add_module', { type: 'clock', region: 'top_left', pages: ['nope'] }, work), /unknown page/);
+  const { result } = await runTool('add_module', { type: 'homeassistant', region: 'middle_left', pages: ['*'], settings: { url: 'http://evil', token: 'x' } }, work);
+  assert.equal(result.ignoredSettings.length, 2);
+  assert.equal(work.modules.at(-1).settings.url, '');
+});
+
+test('remove_page keeps the last page and unlinks modules', async () => {
+  const work = cfg();
+  const first = work.pages[0].id;
+  for (const p of work.pages.slice(1)) await runTool('remove_page', { id: p.id }, work);
+  await assert.rejects(runTool('remove_page', { id: first }, work), /last page/);
+});
+
+test('runAssistant: tool loop, results in one message, config back without general settings', async () => {
+  const client = fakeClient([
+    { stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, toolUse('t1', 'add_page', { name: 'Abends' }), toolUse('t2', 'get_layout', {})] },
+    { stop_reason: 'tool_use', content: [toolUse('t3', 'add_module', { type: 'clock', region: 'middle_center', pages: ['*'] }), toolUse('t4', 'add_module', { type: 'nope', region: 'top_left', pages: ['*'] })] },
+    { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ich habe die Seite „Abends“ mit einer Uhr angelegt.' }] },
+  ]);
+  const steps = [];
+  const out = await runAssistant({ config: cfg(), text: 'Eine Abendseite mit Uhr', adminLang: 'de', client, onEvent: (e) => steps.push(e) });
+  assert.match(out.reply, /Abends/);
+  assert.equal(out.changes.length, 2);
+  assert.equal(steps.length, 2);
+  assert.ok(out.config.pages.some((p) => p.name === 'Abends'));
+  assert.equal(out.config.general, undefined);
+  // request 2 carries the assistant turn unchanged (thinking block included) and both results in one user message
+  const req2 = client.requests[1];
+  const [, assistantTurn, results] = req2.messages;
+  assert.equal(assistantTurn.content[0].type, 'thinking');
+  assert.deepEqual(results.content.map((r) => r.tool_use_id), ['t1', 't2']);
+  // errors go back to Claude as is_error results
+  const req3 = client.requests[2];
+  const last = req3.messages.at(-1).content;
+  assert.equal(last[1].is_error, true);
+  // model, effort, caching and the fallback are set
+  assert.equal(req2.model, 'claude-opus-5-5');
+  assert.equal(req2.output_config.effort, 'medium');
+  assert.deepEqual(req2.cache_control, { type: 'ephemeral' });
+  assert.equal(req2.fallbacks, 'default');
+  // the API key never appears in what Claude sees
+  assert.ok(!JSON.stringify(client.requests).includes('sk-ant-test'));
+});
+
+test('runAssistant continues a session and reports refusals', async () => {
+  const client = fakeClient([
+    { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Welche Haltestelle?' }] },
+    { stop_reason: 'refusal', content: [] },
+  ]);
+  const first = await runAssistant({ config: cfg(), text: 'ÖPNV bitte', client });
+  assert.equal(first.config, null);
+  const second = await runAssistant({ config: cfg(), sessionId: first.sessionId, text: 'Augustusplatz', client });
+  assert.equal(second.sessionId, first.sessionId);
+  assert.equal(client.requests[1].messages.length, 3, 'earlier turn is kept');
+  assert.match(second.reply, /declined/);
+});
+
+test('runAssistant without a key asks for one', async () => {
+  const c = cfg();
+  c.general.assistantApiKey = '';
+  const saved = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  await assert.rejects(runAssistant({ config: c, text: 'hi' }), /API key/);
+  if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+});
