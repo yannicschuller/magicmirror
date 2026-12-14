@@ -28,7 +28,8 @@
 - **Light on small hardware:** while the screen is off the mirror pauses all fetches and animations; an optional power-saving mode (*General → System*) reduces refresh rates and effects, compresses transfers and caps the server's memory. The installer can also limit container logs to spare the SD card.
 - **Phone remote:** `/admin/#remote` switches pages, holds the rotation and turns the screen on/off.
 - **Several mirrors:** one server, several screens with their own pages (`/?display=flur`).
-- **Live preview, change diff and history:** see unsaved changes in the admin preview, review them field by field, and restore any of the last 20 saved states.
+- **Live preview, change diff and history:** see unsaved changes in the admin preview, review them field by field, and restore any of the last 20 saved states. Modules that are not set up yet (no calendar link, stop or key) show sample data in the preview, so you see how they will look.
+- **AI assistant (optional):** describe what the mirror should show – "a morning page with weather, my calendar and the next trams" – and Claude sets up pages, modules and display settings for you. You review and save the changes yourself. Needs your own Claude API key ([details](#ai-assistant)).
 - **Health notices:** the admin panel tells you when a module keeps failing (expired token, unreachable feed …).
 
 ## Modules
@@ -145,6 +146,14 @@ When the internet or a data source is down, the mirror keeps showing each module
 ## Sharing modules and pages
 
 Each module has an **Export** button in its editor, each page one in the page list (with all its modules). The file contains no tokens or passwords. On another mirror, **Modules → Import** adds it: a module lands under *Available modules* in the layout, a page arrives with its modules in place. Whole configurations are exported and imported under *Import / Export*.
+
+## AI assistant
+
+The **Assistant** button in the admin header opens a chat. Describe pages in your own words and the assistant creates or changes pages and modules, and can adjust the name, location, language, appearance (font size, colours), page rotation and night mode. It looks up places and transit stops itself.
+
+- **Nothing goes live on its own:** the changes land in the admin as unsaved changes – check them in the preview or the change list and save, or undo the assistant's changes with one click.
+- **Your API key, your costs:** enter a Claude API key under *General → AI assistant* (create one at [platform.claude.com](https://platform.claude.com)) and pick the model – Claude Opus 5.5 (default), Sonnet 5.5 or Haiku 5.5 (cheaper). Each answer shows roughly what it cost.
+- **Privacy:** the assistant sees your pages and modules, but never passwords, tokens or private URLs (iCal links, Home Assistant address, cameras …) – it cannot set them either and tells you which ones to fill in. It cannot change system, backup, sensor or notification settings.
 
 ## Presence & ambient light (Home Assistant)
 
@@ -337,6 +346,8 @@ All options with comments are in [`.env.example`](.env.example). The most import
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 npm test
 ```
+
+Layout tests (`test/layout/`) load the real mirror in WebKit (like the kiosk) and Chromium with test data for every module – every setting, half width, full height, side by side – and report content that sticks out, overlaps or renders nothing; a measuring mode shows each module's CPU cost. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run them.
 
 The admin panel is a React + [shadcn/ui](https://ui.shadcn.com) app in [`admin/`](admin/), built into `public/admin/` during the Docker build. See [`admin/README.md`](admin/README.md) for its dev server.
 

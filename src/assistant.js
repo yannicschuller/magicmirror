@@ -4,7 +4,7 @@
 // result goes back to the admin as unsaved changes – nothing is saved or shown on the mirror
 // until the user saves. Secret settings (keys, tokens, private URLs) never leave the server.
 import Anthropic from '@anthropic-ai/sdk';
-import { MODULE_TYPES, REGIONS, applyDefaults, normalizeConfig, publicConfig, uid } from '../public/shared/modules.js';
+import { GENERAL_FIELDS, MODULE_TYPES, REGIONS, applyDefaults, normalizeConfig, publicConfig, uid } from '../public/shared/modules.js';
 import { translator, langOf, LANGUAGES } from '../public/shared/i18n.js';
 import { searchStops } from './providers/transit.js';
 import { searchPlaces } from './providers/route.js';
@@ -15,6 +15,23 @@ const MAX_SESSIONS = 20;
 const sessions = new Map(); // id → { messages, at }
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
+
+// General settings the assistant may change: name, place and language, appearance, page
+// rotation and night mode. Not: system (shutdown/reboot times), sensors, notifications,
+// backups, the list of mirrors, the assistant itself – and never a secret.
+const GENERAL_GROUPS_ALLOWED = new Set(['basics', 'look', 'pages', 'night']);
+export const GENERAL_ALLOWED = GENERAL_FIELDS.filter((f) => GENERAL_GROUPS_ALLOWED.has(f.group) && !f.secret && f.type !== 'list');
+
+// USD per million tokens (input, output, cache read). Cache writes cost 1.25 × input.
+const PRICES = {
+  'claude-opus-5-5': [4, 20, 0.2],
+  'claude-sonnet-5-5': [2, 10, 0.1],
+  'claude-haiku-5-5': [0.1, 0.5, 0.01],
+};
+export function costOf(model, u) {
+  const [inp, out, read] = PRICES[model] || PRICES['claude-opus-5-5'];
+  return ((u.input_tokens || 0) * inp + (u.cache_creation_input_tokens || 0) * inp * 1.25 + (u.cache_read_input_tokens || 0) * read + (u.output_tokens || 0) * out) / 1e6;
+}
 const REGION_IDS = REGIONS.map((r) => r.id);
 
 // ---- what Claude knows about the mirror (stable → prompt cache) ------------------------------
@@ -25,7 +42,7 @@ function catalog() {
     .join('\n');
 }
 
-export const SYSTEM = `You help set up a smart mirror (a screen behind a two-way mirror, usually a Raspberry Pi in portrait orientation) through its admin panel. You change its pages and modules with the tools; the user then checks your changes and saves them.
+export const SYSTEM = `You help set up a smart mirror (a screen behind a two-way mirror, usually a Raspberry Pi in portrait orientation) through its admin panel. You change its pages and modules and some general settings (name, place, language, appearance, page rotation, night mode) with the tools; the user then checks your changes and saves them.
 
 How the mirror works:
 - Pages rotate: each page is shown for "duration" seconds, then the next enabled one. A module appears on the pages listed in its "pages" (["*"] = every page).
@@ -37,7 +54,7 @@ Module types:
 ${catalog()}
 
 How to work:
-- Start with get_layout to see what is there. Call get_module_schema before setting a module's settings, and use only keys and values from it.
+- Start with get_layout to see what is there. Call get_module_schema before setting a module's settings, and get_general_settings before changing general settings; use only keys and values from them.
 - Change only what the request asks for. Keep existing pages and modules unless the user wants them removed; to change a module, update it instead of removing and re-adding it.
 - Make sensible choices yourself (areas, order, which page, a few useful settings) instead of asking; ask a question only when you cannot go on without the answer.
 - Places and transit stops: look them up with find_place and search_transit_stops rather than guessing coordinates or stop ids.
@@ -65,6 +82,8 @@ export const TOOLS = [
   { name: 'add_module', description: 'Add a module. Returns its id. Settings not given keep their defaults.', input_schema: { type: 'object', properties: { type: str('Module type'), ...placement, settings: { type: 'object', description: 'Settings by key (see get_module_schema)' } }, required: ['type', 'region', 'pages'] } },
   { name: 'update_module', description: 'Change a module: its placement, title, whether it is on, or some of its settings (other settings stay).', input_schema: { type: 'object', properties: { id: str('Module id'), ...placement, enabled: { type: 'boolean' }, settings: { type: 'object', description: 'Only the settings to change' } }, required: ['id'] } },
   { name: 'remove_module', description: 'Remove a module.', input_schema: { type: 'object', properties: { id: str('Module id') }, required: ['id'] } },
+  { name: 'get_general_settings', description: 'The general settings you may change (name, location, language, font size and colours, page rotation, night mode): current values, allowed values and help.', input_schema: { type: 'object', properties: {} } },
+  { name: 'update_general_settings', description: 'Change general settings by key (see get_general_settings). Other settings stay.', input_schema: { type: 'object', properties: { settings: { type: 'object', description: 'Only the settings to change' } }, required: ['settings'] } },
   { name: 'find_place', description: 'Look up a town or address: name and coordinates (for location settings).', input_schema: { type: 'object', properties: { query: str('Town or address') }, required: ['query'] } },
   { name: 'search_transit_stops', description: 'Find public transport stops by name for the transit module. Uses the transit network of the given transit module, or the default network.', input_schema: { type: 'object', properties: { query: str('Stop name, e.g. "Leipzig Augustusplatz"'), module_id: str('Optional: id of a transit module whose network to use') }, required: ['query'] } },
 ];
@@ -128,11 +147,12 @@ const nextOrder = (cfg, region) => Math.max(-1, ...cfg.modules.filter((m) => m.r
 
 // Runs one tool on the working copy. Returns { result, change? } – change is a short line for
 // the admin's progress list. Throws on invalid input (sent back to Claude as an error).
-export async function runTool(name, input, work, { lang = 'en', settingsFor = () => ({}) } = {}) {
+// lang: language of the mirror (place search); uiLang: language of the admin (change labels).
+export async function runTool(name, input, work, { lang = 'en', uiLang = lang, settingsFor = () => ({}) } = {}) {
   const pageIds = new Set(work.pages.map((p) => p.id));
   const page = (id) => work.pages.find((p) => p.id === id) || (() => { throw new Error(`no page with id "${id}"`); })();
   const mod = (id) => work.modules.find((m) => m.id === id) || (() => { throw new Error(`no module with id "${id}"`); })();
-  const typeLabel = (type) => translator(lang)(MODULE_TYPES[type].label);
+  const typeLabel = (type) => translator(uiLang)(MODULE_TYPES[type].label);
   switch (name) {
     case 'get_layout':
       return {
@@ -193,6 +213,30 @@ export async function runTool(name, input, work, { lang = 'en', settingsFor = ()
       for (const x of work.modules) if (x.insteadOf === m.id) x.insteadOf = '';
       return { result: { ok: true }, change: { kind: 'remove', what: 'module', name: m.title || typeLabel(m.type) } };
     }
+    case 'get_general_settings':
+      return { result: describeFields(GENERAL_ALLOWED).map((f) => ({ ...f, value: work.general[f.key] })) };
+    case 'update_general_settings': {
+      const allowed = new Map(GENERAL_ALLOWED.map((f) => [f.key, f]));
+      const ignored = [];
+      const changed = [];
+      for (const [k, v] of Object.entries(input.settings || {})) {
+        const f = allowed.get(k);
+        if (!f) {
+          ignored.push(`${k} (${GENERAL_FIELDS.some((x) => x.key === k) ? 'not changeable by the assistant' : 'unknown'})`);
+          continue;
+        }
+        const next = applyDefaults([f], { [k]: v })[k];
+        if (JSON.stringify(next) !== JSON.stringify(work.general[k])) {
+          work.general[k] = next;
+          changed.push(k);
+        }
+      }
+      const t = translator(uiLang);
+      return {
+        result: { changed, ...(ignored.length ? { ignoredSettings: ignored } : {}) },
+        change: changed.length ? { kind: 'update', what: 'settings', name: changed.map((k) => t(allowed.get(k).label)).join(', ') } : undefined,
+      };
+    }
     case 'find_place': {
       const found = await searchPlaces(String(input.query || ''), { near: work.general.location, lang }).catch(() => []);
       return { result: found.slice(0, 5).map((p) => ({ name: p.name, region: p.region, lat: p.lat, lon: p.lon })) };
@@ -239,7 +283,7 @@ function friendlyError(err) {
 /**
  * One user message → Claude works on the posted configuration with the tools.
  * onEvent receives { type: 'step', change } while it works.
- * Returns { sessionId, reply, config ({ pages, modules } – null when nothing changed), changes }.
+ * Returns { sessionId, reply, config ({ pages, modules, general } – null when nothing changed), changes, cost (USD) }.
  */
 export async function runAssistant({ config, sessionId, text, adminLang = 'en', client, onEvent = () => {} }) {
   const apiKey = config?.general?.assistantApiKey || process.env.ANTHROPIC_API_KEY;
@@ -258,6 +302,7 @@ export async function runAssistant({ config, sessionId, text, adminLang = 'en', 
   // server-side fallback on a refusal (not offered for Haiku)
   const fallback = model === 'claude-haiku-5-5' ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
   let reply = '';
+  let cost = 0;
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const res = await client.beta.messages.create({
@@ -270,6 +315,7 @@ export async function runAssistant({ config, sessionId, text, adminLang = 'en', 
         cache_control: { type: 'ephemeral' },
         ...fallback,
       });
+      if (res.usage) cost += costOf(res.model || model, res.usage);
       // whole content back, unchanged (thinking blocks must stay as they came)
       session.messages.push({ role: 'assistant', content: res.content });
       if (res.stop_reason === 'refusal') {
@@ -285,7 +331,7 @@ export async function runAssistant({ config, sessionId, text, adminLang = 'en', 
       const results = [];
       for (const call of calls) {
         try {
-          const { result, change } = await runTool(call.name, call.input || {}, work, { lang, settingsFor });
+          const { result, change } = await runTool(call.name, call.input || {}, work, { lang, uiLang: langOf(adminLang), settingsFor });
           if (change) {
             changes.push(change);
             onEvent({ type: 'step', change });
@@ -304,9 +350,11 @@ export async function runAssistant({ config, sessionId, text, adminLang = 'en', 
     sessions.delete(session.id);
     const e = new Error(friendlyError(err));
     e.changes = changes;
+    e.cost = cost;
     throw e;
   }
-  // only pages and modules go back – the admin keeps its own general settings
+  // pages, modules and only the general settings the assistant may change go back
   const done = changes.length ? normalizeConfig(work) : null;
-  return { sessionId: session.id, reply, config: done && { pages: done.pages, modules: done.modules }, changes };
+  const general = done && Object.fromEntries(GENERAL_ALLOWED.map((f) => [f.key, done.general[f.key]]));
+  return { sessionId: session.id, reply, config: done && { pages: done.pages, modules: done.modules, general }, changes, cost };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runAssistant, runTool, TOOLS, SYSTEM } from '../src/assistant.js';
+import { runAssistant, runTool, TOOLS, SYSTEM, costOf } from '../src/assistant.js';
 import { defaultConfig, MODULE_TYPES } from '../public/shared/modules.js';
 
 const cfg = () => {
@@ -27,6 +27,7 @@ function fakeClient(responses) {
   };
 }
 const toolUse = (id, name, input) => ({ type: 'tool_use', id, name, input });
+const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000 };
 
 test('tools are well-formed and the system prompt lists every module type', () => {
   for (const t of TOOLS) {
@@ -86,7 +87,7 @@ test('remove_page keeps the last page and unlinks modules', async () => {
 
 test('runAssistant: tool loop, results in one message, config back without general settings', async () => {
   const client = fakeClient([
-    { stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: '', signature: 'sig' }, toolUse('t1', 'add_page', { name: 'Abends' }), toolUse('t2', 'get_layout', {})] },
+    { stop_reason: 'tool_use', usage, content: [{ type: 'thinking', thinking: '', signature: 'sig' }, toolUse('t1', 'add_page', { name: 'Abends' }), toolUse('t2', 'get_layout', {})] },
     { stop_reason: 'tool_use', content: [toolUse('t3', 'add_module', { type: 'clock', region: 'middle_center', pages: ['*'] }), toolUse('t4', 'add_module', { type: 'nope', region: 'top_left', pages: ['*'] })] },
     { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ich habe die Seite „Abends“ mit einer Uhr angelegt.' }] },
   ]);
@@ -96,7 +97,9 @@ test('runAssistant: tool loop, results in one message, config back without gener
   assert.equal(out.changes.length, 2);
   assert.equal(steps.length, 2);
   assert.ok(out.config.pages.some((p) => p.name === 'Abends'));
-  assert.equal(out.config.general, undefined);
+  assert.deepEqual(Object.keys(out.config.general).sort(), [...new Set(Object.keys(out.config.general))].sort());
+  assert.equal(out.config.general.assistantApiKey, undefined, 'no secrets back');
+  assert.ok(out.cost > 0);
   // request 2 carries the assistant turn unchanged (thinking block included) and both results in one user message
   const req2 = client.requests[1];
   const [, assistantTurn, results] = req2.messages;
@@ -135,4 +138,29 @@ test('runAssistant without a key asks for one', async () => {
   delete process.env.ANTHROPIC_API_KEY;
   await assert.rejects(runAssistant({ config: c, text: 'hi' }), /API key/);
   if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+});
+
+test('general settings: only allowed, non-secret keys can be changed', async () => {
+  const work = cfg();
+  const { result: list } = await runTool('get_general_settings', {}, work);
+  const keys = list.map((f) => f.key);
+  assert.ok(keys.includes('fontScale') && keys.includes('nightMode'));
+  for (const k of ['assistantApiKey', 'controlToken', 'shutdownAt', 'rebootAt', 'backupSmbPassword', 'displays']) assert.ok(!keys.includes(k), k);
+  const { result, change } = await runTool('update_general_settings', { settings: { fontScale: 1.3, dimEnabled: true, shutdownAt: '22:00', controlToken: 'x', nope: 1 } }, work);
+  assert.deepEqual(result.changed.sort(), ['dimEnabled', 'fontScale']);
+  assert.equal(result.ignoredSettings.length, 3);
+  assert.equal(work.general.fontScale, 1.3);
+  assert.equal(work.general.shutdownAt, cfg().general.shutdownAt);
+  assert.equal(change.what, 'settings');
+  // out of range is clamped by the schema
+  await runTool('update_general_settings', { settings: { fontScale: 99 } }, work);
+  assert.equal(work.general.fontScale, 3);
+});
+
+test('cost: prices per model, cache reads cheaper than input', () => {
+  const u = { input_tokens: 1_000_000, output_tokens: 0 };
+  assert.equal(costOf('claude-opus-5-5', u), 4);
+  assert.equal(costOf('claude-sonnet-5-5', u), 2);
+  assert.ok(costOf('claude-opus-5-5', { cache_read_input_tokens: 1_000_000 }) < 1);
+  assert.equal(costOf('claude-haiku-5-5', { output_tokens: 1_000_000 }), 0.5);
 });

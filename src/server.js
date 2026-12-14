@@ -319,7 +319,7 @@ admin.post('/assistant', async (req, res) => {
     const out = await runAssistant({ config: cfg, sessionId, text: String(text).slice(0, 4000), adminLang: lang, onEvent: send });
     send({ type: 'done', ...out });
   } catch (err) {
-    send({ type: 'error', error: err.message, changes: err.changes || [] });
+    send({ type: 'error', error: err.message, changes: err.changes || [], cost: err.cost || 0 });
   }
   res.end();
 });

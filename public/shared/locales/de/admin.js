@@ -237,4 +237,10 @@ export default {
   "Changed module: {name}": "Modul geändert: {name}",
   "Removed module: {name}": "Modul entfernt: {name}",
   "Set up pages and modules by describing them – with Claude by Anthropic and your own API key.": "Seiten und Module einrichten, indem du sie beschreibst – mit Claude von Anthropic und deinem eigenen API-Key.",
+  "Cost of this answer: about {amount}": "Kosten dieser Antwort: etwa {amount}",
+  "Cost of this conversation (approximate)": "Kosten dieses Gesprächs (ungefähr)",
+  "Added settings: {name}": "Einstellungen hinzugefügt: {name}",
+  "Changed settings: {name}": "Einstellungen geändert: {name}",
+  "Removed settings: {name}": "Einstellungen entfernt: {name}",
+  "Make the mirror darker at night and the text a little larger": "Den Spiegel nachts dunkler und die Schrift etwas größer machen",
 };

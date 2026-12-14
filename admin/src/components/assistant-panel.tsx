@@ -8,14 +8,16 @@ import { Textarea } from '@/components/ui/textarea';
 import { errorMessage } from '@/lib/api';
 import { useStore } from '@/lib/store';
 import { TAB_EVENT, TAB_KEY } from '@/views/general-view';
-import type { Module, Page } from '@/lib/shared';
+import type { Module, Page, Values } from '@/lib/shared';
 
-type Change = { kind: 'add' | 'update' | 'remove'; what: 'page' | 'module'; name: string };
+type Change = { kind: 'add' | 'update' | 'remove'; what: 'page' | 'module' | 'settings'; name: string };
 type Turn = {
   role: 'user' | 'assistant';
   text: string;
   changes?: Change[];
   error?: boolean;
+  /** what this answer cost (USD, approximate) */
+  cost?: number;
   /** pages and modules before this turn's changes – for "Undo" */
   before?: string;
 };
@@ -25,9 +27,16 @@ const EXAMPLES = [
   'An evening page with a large clock and tomorrow\'s weather',
   'Add the waste collection to every page, bottom right',
   'Make the calendar on the first page use the full height',
+  'Make the mirror darker at night and the text a little larger',
 ];
 
 const ICONS = { add: Plus, update: Pencil, remove: Minus };
+
+// Approximate API cost in US dollars ("< $0.01" for tiny amounts).
+function money(usd: number, lang: string) {
+  const f = (n: number) => new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+  return usd < 0.005 ? `< ${f(0.01)}` : f(usd);
+}
 
 /** AI assistant: describe pages in plain words, Claude sets them up as unsaved changes. */
 export function AssistantButton() {
@@ -53,6 +62,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
   const sessionRef = useRef<string | null>(saved.sessionId);
   const listRef = useRef<HTMLDivElement>(null);
   const hasKey = !!cfg.general.assistantApiKey;
+  const total = turns.reduce((sum, x) => sum + (x.cost || 0), 0);
 
   // the conversation survives closing the panel (not a reload)
   useEffect(() => {
@@ -67,11 +77,12 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
 
-  const snapshot = () => JSON.stringify({ pages: cfg.pages, modules: cfg.modules });
+  const snapshot = () => JSON.stringify({ pages: cfg.pages, modules: cfg.modules, general: cfg.general });
   const restore = (json: string) => {
-    const s = JSON.parse(json) as { pages: Page[]; modules: Module[] };
+    const s = JSON.parse(json) as { pages: Page[]; modules: Module[]; general: Values };
     cfg.pages = s.pages;
     cfg.modules = s.modules;
+    Object.assign(cfg.general, s.general);
     touch();
   };
 
@@ -117,17 +128,18 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
         }
       }
       if (!final) throw new Error('The connection was interrupted.');
-      if (final.type === 'error') throw new Error(final.error);
+      if (final.type === 'error') throw Object.assign(new Error(final.error), { cost: final.cost });
       sessionRef.current = saved.sessionId = final.sessionId;
       if (final.config) {
         cfg.pages = final.config.pages;
         cfg.modules = final.config.modules;
+        Object.assign(cfg.general, final.config.general || {});
         touch();
         toast.success(t('Changes applied – check them and save.'));
       }
-      setTurns((x) => [...x, { role: 'assistant', text: final.reply || t('Done.'), changes: final.changes, before: final.config ? before : undefined }]);
+      setTurns((x) => [...x, { role: 'assistant', text: final.reply || t('Done.'), changes: final.changes, before: final.config ? before : undefined, cost: final.cost }]);
     } catch (err) {
-      setTurns((x) => [...x, { role: 'assistant', text: t(errorMessage(err)), error: true }]);
+      setTurns((x) => [...x, { role: 'assistant', text: t(errorMessage(err)), error: true, cost: (err as { cost?: number }).cost }]);
     } finally {
       setSteps([]);
       setBusy(false);
@@ -158,6 +170,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
         <div className="flex items-center gap-2 border-b px-4 py-3">
           <Bot className="size-5 text-primary" />
           <h2 className="flex-1 font-semibold">{t('AI assistant')}</h2>
+          {total > 0 && <span className="text-xs text-muted-foreground" title={t('Cost of this conversation (approximate)')}>{money(total, lang)}</span>}
           {turns.length > 0 && (
             <Button variant="ghost" size="sm" onClick={reset} disabled={busy} title={t('New conversation')}>
               <RotateCcw />
@@ -201,6 +214,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
                 x.role === 'user' ? 'bg-primary text-primary-foreground' : x.error ? 'border border-destructive/40 bg-destructive/10' : 'bg-muted')}>
                 <p className="whitespace-pre-wrap">{x.text}</p>
                 {!!x.changes?.length && <ChangeList changes={x.changes} />}
+                {!!x.cost && <p className="mt-1.5 text-[11px] text-muted-foreground">{t('Cost of this answer: about {amount}', { amount: money(x.cost, lang) })}</p>}
                 {x.before && (
                   <Button size="sm" variant="ghost" className="mt-1 -ml-2 h-7 text-muted-foreground" disabled={busy}
                     onClick={() => { restore(x.before!); setTurns((all) => all.map((y) => (y === x ? { ...y, before: undefined, text: `${y.text}\n\n${t('(Undone)')}` } : y))); }}>
