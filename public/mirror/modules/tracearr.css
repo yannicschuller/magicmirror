@@ -1,0 +1,51 @@
+/* Tracearr: one card per stream – poster, title, who / device / quality, progress */
+.mod-tracearr { width: 100%; container-type: inline-size; }
+.mod-tracearr .ta { text-align: left; }
+.mod-tracearr .ta-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .8em; }
+.mod-tracearr .ta-stream { display: flex; align-items: center; gap: .8em; min-width: 0; }
+.mod-tracearr .ta-poster { flex: none; width: 3.6em; aspect-ratio: 2 / 3; border-radius: .35em; overflow: hidden; background: rgba(255, 255, 255, .06); }
+.mod-tracearr .ta-poster.square { aspect-ratio: 1; }
+.mod-tracearr .ta-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.mod-tracearr .ta-body { flex: 1 1 auto; min-width: 0; }
+.mod-tracearr .ta-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-tracearr .ta-sub { font-size: .85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-tracearr .ta-meta { display: flex; flex-wrap: wrap; align-items: center; margin-top: .2em; color: var(--dim); }
+.mod-tracearr .ta-meta > span { min-width: 0; overflow-wrap: anywhere; }
+/* the separator belongs to the next item, so a wrapped line never ends with it */
+.mod-tracearr .ta-item + .ta-item::before { content: '·'; margin: 0 .35em; color: var(--dim); }
+.mod-tracearr .ta-state { display: inline-flex; margin-right: .3em; }
+.mod-tracearr .ta-state .ico { width: .95em; height: .95em; }
+.mod-tracearr .st-playing .ta-state { color: var(--accent); }
+.mod-tracearr .ta-user { color: var(--fg); }
+.mod-tracearr .ta-q.q-transcode, .mod-tracearr .ta-q.q-audio { color: var(--warn); }
+.mod-tracearr .st-paused .ta-poster, .mod-tracearr .st-paused .ta-title { opacity: .55; }
+.mod-tracearr .ta-prog { display: flex; align-items: center; gap: .6em; margin-top: .35em; }
+.mod-tracearr .ta-bar { flex: 1 1 auto; height: .22em; border-radius: 1em; background: rgba(255, 255, 255, .15); overflow: hidden; }
+/* scaleX instead of width: moving the bar costs no layout, only the graphics chip */
+.mod-tracearr .ta-bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; transition: transform 1s linear; }
+.mod-tracearr .ta-time { flex: none; font-variant-numeric: tabular-nums; }
+.mod-tracearr .ta-more { margin-top: .5em; }
+.mod-tracearr .ta-stats { margin-top: .7em; }
+.mod-tracearr .ta-idle .ta-stats { margin-top: .3em; }
+body.eco .mod-tracearr .ta-bar i { transition: none; }
+
+/* right and centre areas: the list is one block following the area's alignment */
+.region[data-region$='right'] .mod-tracearr .ta,
+.region[data-region$='center'] .mod-tracearr .ta,
+.region[data-region$='bar'] .mod-tracearr .ta { width: fit-content; max-width: 100%; min-width: min(18em, 100%); }
+.region[data-region$='right'] .mod-tracearr .ta { margin-left: auto; }
+.region[data-region$='center'] .mod-tracearr .ta, .region[data-region$='bar'] .mod-tracearr .ta { margin-left: auto; margin-right: auto; }
+
+/* narrow columns: smaller poster, the time under the bar */
+@container (max-width: 16em) {
+  .mod-tracearr .ta-poster { width: 2.8em; }
+  .mod-tracearr .ta-stream { gap: .6em; }
+  .mod-tracearr .ta-prog { flex-wrap: wrap; gap: .15em .6em; }
+  .mod-tracearr .ta-bar { flex-basis: 100%; }
+}
+/* half width in portrait: no poster */
+@container (max-width: 10em) {
+  .mod-tracearr .ta-poster { display: none; }
+  .mod-tracearr .ta-title { white-space: normal; overflow-wrap: anywhere; }
+  .mod-tracearr .ta-time { font-size: .7em; }
+}

@@ -1,0 +1,28 @@
+{
+  "streams": {
+    "data": [
+      { "id": "11111111-1111-4111-8111-111111111111", "serverId": "550e8400-e29b-41d4-a716-446655440000", "serverName": "Jellyfin", "username": "anna", "userThumb": null, "userAvatarUrl": null, "profile": null,
+        "mediaTitle": "Felina", "mediaType": "episode", "showTitle": "Breaking Bad", "seasonNumber": 5, "episodeNumber": 16, "year": 2013, "artistName": null, "albumName": null, "trackNumber": null, "discNumber": null,
+        "thumbPath": "/Items/abc/Images/Primary", "posterUrl": "/api/v1/images/proxy?server=550e8400-e29b-41d4-a716-446655440000&url=%2FItems%2Fabc%2FImages%2FPrimary&width=300&height=450&fallback=poster",
+        "durationMs": 3300000, "state": "playing", "progressMs": 1200000, "startedAt": "2026-12-14T20:10:00.000Z",
+        "isTranscode": true, "videoDecision": "transcode", "audioDecision": "copy", "bitrate": 8000, "resolution": "1080p",
+        "device": "Wohnzimmer-TV", "player": "Jellyfin Android TV", "product": "Jellyfin Android TV", "platform": "Android" },
+      { "id": "22222222-2222-4222-8222-222222222222", "serverId": "550e8400-e29b-41d4-a716-446655440000", "serverName": "Jellyfin", "username": "ben", "userThumb": null, "userAvatarUrl": null, "profile": { "name": "Kids", "thumbUrl": null, "removed": false },
+        "mediaTitle": "Inception", "mediaType": "movie", "showTitle": null, "seasonNumber": null, "episodeNumber": null, "year": 2010, "artistName": null, "albumName": null, "trackNumber": null, "discNumber": null,
+        "thumbPath": null, "posterUrl": null, "durationMs": 8880000, "state": "paused", "progressMs": 3600000, "startedAt": "2026-12-14T19:00:00.000Z",
+        "isTranscode": false, "videoDecision": "directplay", "audioDecision": "directplay", "bitrate": 20000, "resolution": "4K",
+        "device": null, "player": "Infuse", "product": null, "platform": "tvOS" },
+      { "id": "33333333-3333-4333-8333-333333333333", "serverId": "550e8400-e29b-41d4-a716-446655440000", "serverName": "Jellyfin", "username": "carla", "userThumb": null, "userAvatarUrl": null, "profile": null,
+        "mediaTitle": "Time", "mediaType": "track", "showTitle": null, "seasonNumber": null, "episodeNumber": null, "year": 1973, "artistName": "Pink Floyd", "albumName": "The Dark Side of the Moon", "trackNumber": 4, "discNumber": 1,
+        "thumbPath": "/Items/def/Images/Primary", "posterUrl": "/api/v1/images/proxy?server=550e8400-e29b-41d4-a716-446655440000&url=%2FItems%2Fdef%2FImages%2FPrimary&width=300&height=450&fallback=poster",
+        "durationMs": 413000, "state": "playing", "progressMs": 60000, "startedAt": "2026-12-14T20:30:00.000Z",
+        "isTranscode": false, "videoDecision": null, "audioDecision": "copy", "bitrate": 320, "resolution": null,
+        "device": "iPhone", "player": "Finamp", "product": "Finamp", "platform": "iOS" },
+      { "id": "44444444-4444-4444-8444-444444444444", "serverId": "550e8400-e29b-41d4-a716-446655440000", "serverName": "Jellyfin", "username": "dora", "profile": null,
+        "mediaTitle": "Old", "mediaType": "movie", "showTitle": null, "year": 2021, "posterUrl": null, "durationMs": 6000000, "state": "stopped", "progressMs": 10, "startedAt": "2026-12-14T18:00:00.000Z",
+        "isTranscode": false, "videoDecision": "directplay", "audioDecision": "directplay", "resolution": "1080p", "device": "PC" }
+    ],
+    "summary": { "total": 4, "transcodes": 1, "audioTranscodes": 0, "directStreams": 1, "directPlays": 2, "totalBitrate": "28.3 Mbps", "byServer": [] }
+  },
+  "today": { "activeStreams": 3, "todayPlays": 12, "todaySessions": 15, "watchTimeHours": 5.46, "alertsLast24h": 0, "activeUsersToday": 3 }
+}

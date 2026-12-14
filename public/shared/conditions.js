@@ -23,6 +23,10 @@ export const CONDITIONS = {
     label: 'Only show while music is playing',
     test: (d) => !!d.item?.playing,
   },
+  tracearr: {
+    label: 'Only show while something is playing',
+    test: (d) => (d.streams || []).some((s) => s.state === 'playing'),
+  },
   traccar: {
     label: 'Only show while a device is away from home',
     test: (d) => (d.devices || []).some((x) => x.position && !x.atHome),

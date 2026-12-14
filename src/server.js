@@ -42,6 +42,7 @@ import { provider as pistatus } from './providers/pistatus.js';
 import { provider as network } from './providers/network.js';
 import { provider as github } from './providers/github.js';
 import { provider as traccar } from './providers/traccar.js';
+import { provider as tracearr, posterFor as tracearrPoster } from './providers/tracearr.js';
 import { waste, wasteAdminRouter } from './providers/waste.js';
 import { f1 } from './providers/f1.js';
 import { transit, searchStops } from './providers/transit.js';
@@ -72,6 +73,7 @@ const providers = {
   network,
   github,
   traccar,
+  tracearr,
   calendar,
   waste,
   f1,
@@ -163,6 +165,21 @@ app.get('/api/module/:id/data', async (req, res) => {
     const last = lastGood(mod.id, key);
     if (last) return res.set('Cache-Control', 'no-store').json({ ok: true, stale: true, error: err.message, fetchedAt: new Date(last.at).toISOString(), data: last.data });
     res.status(502).json({ ok: false, error: err.message });
+  }
+});
+
+// Tracearr: posters come from its image proxy, whose address stays on the server – only the
+// posters of the module's current streams are served.
+app.get('/api/module/:id/poster/:key', async (req, res) => {
+  const url = tracearrPoster(req.params.id, req.params.key);
+  if (!url) return res.status(404).end();
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return res.status(502).end();
+    res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg').set('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(await r.arrayBuffer()));
+  } catch {
+    res.status(502).end();
   }
 });
 
