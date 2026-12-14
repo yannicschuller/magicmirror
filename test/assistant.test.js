@@ -164,3 +164,38 @@ test('cost: prices per model, cache reads cheaper than input', () => {
   assert.ok(costOf('claude-opus-5-5', { cache_read_input_tokens: 1_000_000 }) < 1);
   assert.equal(costOf('claude-haiku-5-5', { output_tokens: 1_000_000 }), 0.5);
 });
+
+test('duplicate_page copies the page with independent module copies', async () => {
+  const work = cfg();
+  const src = work.pages[0];
+  const own = work.modules.find((m) => !m.pages.includes('*') && m.pages.includes(src.id)) || work.modules[0];
+  own.pages = [src.id];
+  own.placements = { [src.id]: { region: 'bottom_right', order: 4 } };
+  const { result } = await runTool('duplicate_page', { id: src.id, name: 'Wochenende' }, work);
+  const copyPage = work.pages.find((p) => p.id === result.id);
+  assert.equal(copyPage.name, 'Wochenende');
+  assert.equal(work.pages.indexOf(copyPage), 1, 'right after the original');
+  const copied = result.modules.find((m) => m.from === own.id);
+  const c = work.modules.find((m) => m.id === copied.id);
+  assert.deepEqual(c.pages, [copyPage.id]);
+  assert.equal(c.region, 'bottom_right', 'position on the original page');
+  await runTool('update_module', { id: c.id, title: 'Kopie' }, work);
+  assert.notEqual(own.title, 'Kopie', 'the original stays as it was');
+});
+
+test('changing a list keeps the secret values of its entries', async () => {
+  const work = cfg();
+  const { result } = await runTool('add_module', { type: 'calendar', region: 'middle_left', pages: ['*'] }, work);
+  const m = work.modules.find((x) => x.id === result.id);
+  m.settings.calendars = [{ ...m.settings.calendars[0], name: 'Familie', url: 'https://secret/a.ics', color: '#ff0000' }, { name: 'Arbeit', url: 'https://secret/b.ics', color: '#00ff00' }];
+  // Claude sees the list without urls and changes a colour, in a different order
+  const { result: layout } = await runTool('get_layout', {}, work);
+  const seen = layout.modules.find((x) => x.id === m.id).settings.calendars;
+  assert.ok(!JSON.stringify(seen).includes('secret'));
+  await runTool('update_module', { id: m.id, settings: { calendars: [{ ...seen[1], color: '#0000ff' }, seen[0]] } }, work);
+  const [a, b] = m.settings.calendars;
+  assert.equal(a.name, 'Arbeit');
+  assert.equal(a.url, 'https://secret/b.ics');
+  assert.equal(a.color, '#0000ff');
+  assert.equal(b.url, 'https://secret/a.ics');
+});

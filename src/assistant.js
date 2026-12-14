@@ -4,7 +4,7 @@
 // result goes back to the admin as unsaved changes – nothing is saved or shown on the mirror
 // until the user saves. Secret settings (keys, tokens, private URLs) never leave the server.
 import Anthropic from '@anthropic-ai/sdk';
-import { GENERAL_FIELDS, MODULE_TYPES, REGIONS, applyDefaults, normalizeConfig, publicConfig, uid } from '../public/shared/modules.js';
+import { GENERAL_FIELDS, MODULE_TYPES, REGIONS, applyDefaults, normalizeConfig, placementOn, publicConfig, uid } from '../public/shared/modules.js';
 import { translator, langOf, LANGUAGES } from '../public/shared/i18n.js';
 import { searchStops } from './providers/transit.js';
 import { searchPlaces } from './providers/route.js';
@@ -55,6 +55,7 @@ ${catalog()}
 
 How to work:
 - Start with get_layout to see what is there. Call get_module_schema before setting a module's settings, and get_general_settings before changing general settings; use only keys and values from them.
+- To build a page like an existing one ("like the morning page, but …"), duplicate it with duplicate_page and change the copy. Its modules are independent copies, so changing them does not touch the original page.
 - Change only what the request asks for. Keep existing pages and modules unless the user wants them removed; to change a module, update it instead of removing and re-adding it.
 - Make sensible choices yourself (areas, order, which page, a few useful settings) instead of asking; ask a question only when you cannot go on without the answer.
 - Places and transit stops: look them up with find_place and search_transit_stops rather than guessing coordinates or stop ids.
@@ -78,6 +79,7 @@ export const TOOLS = [
   { name: 'get_module_schema', description: 'The settings of a module type: keys, types, allowed values, defaults and when a setting applies (showIf).', input_schema: { type: 'object', properties: { type: str('Module type, e.g. "weather"') }, required: ['type'] } },
   { name: 'add_page', description: 'Add a page. Returns its id.', input_schema: { type: 'object', properties: { name: str('Page name'), duration: { type: 'number', description: 'Seconds the page is shown (5–3600)' } }, required: ['name'] } },
   { name: 'update_page', description: 'Rename a page, change how long it is shown or switch it on/off.', input_schema: { type: 'object', properties: { id: str('Page id'), name: str('New name'), duration: { type: 'number' }, enabled: { type: 'boolean' } }, required: ['id'] } },
+  { name: 'duplicate_page', description: 'Copy a page with all modules that are placed on it (modules shown on every page appear on the copy anyway). The copied modules are independent: changing them leaves the original page as it is. Returns the new page id and the ids of the copied modules.', input_schema: { type: 'object', properties: { id: str('Id of the page to copy'), name: str('Name of the new page') }, required: ['id', 'name'] } },
   { name: 'remove_page', description: 'Remove a page. Modules only on this page are kept but no longer shown.', input_schema: { type: 'object', properties: { id: str('Page id') }, required: ['id'] } },
   { name: 'add_module', description: 'Add a module. Returns its id. Settings not given keep their defaults.', input_schema: { type: 'object', properties: { type: str('Module type'), ...placement, settings: { type: 'object', description: 'Settings by key (see get_module_schema)' } }, required: ['type', 'region', 'pages'] } },
   { name: 'update_module', description: 'Change a module: its placement, title, whether it is on, or some of its settings (other settings stay).', input_schema: { type: 'object', properties: { id: str('Module id'), ...placement, enabled: { type: 'boolean' }, settings: { type: 'object', description: 'Only the settings to change' } }, required: ['id'] } },
@@ -108,6 +110,20 @@ function visibleSettings(type, settings) {
   return Object.fromEntries(Object.entries(pub).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(defaults[k])));
 }
 
+// A list Claude changes (calendars, cameras …) never shows it the secret values of its
+// entries: keep them from the entry at the same position, or from an entry with the same name.
+function keepListSecrets(field, before, after) {
+  const secrets = field.fields.filter((x) => x.secret).map((x) => x.key);
+  if (!secrets.length || !Array.isArray(before)) return after;
+  return after.map((item, i) => {
+    if (!item || typeof item !== 'object') return item;
+    const old = before.find((b) => b && item.name && b.name === item.name) || before[i];
+    const out = { ...item };
+    for (const k of secrets) out[k] = old?.[k] ?? '';
+    return out;
+  });
+}
+
 // Settings from Claude merged into the module's settings; secret keys are refused, unknown
 // keys reported back so Claude can correct itself.
 function mergeSettings(mod, input) {
@@ -119,6 +135,7 @@ function mergeSettings(mod, input) {
     const f = known.get(k);
     if (!f) ignored.push(`${k} (unknown)`);
     else if (f.secret) ignored.push(`${k} (secret – the user fills it in)`);
+    else if (f.type === 'list' && Array.isArray(v)) next[k] = keepListSecrets(f, mod.settings[k], v);
     else next[k] = v;
   }
   mod.settings = applyDefaults(fields, next);
@@ -182,6 +199,25 @@ export async function runTool(name, input, work, { lang = 'en', uiLang = lang, s
       if (input.duration !== undefined) p.duration = Math.min(3600, Math.max(5, Number(input.duration) || p.duration));
       if (input.enabled !== undefined) p.enabled = !!input.enabled;
       return { result: { ok: true }, change: { kind: 'update', what: 'page', name: p.name } };
+    }
+    case 'duplicate_page': {
+      const src = page(input.id);
+      const copy = { ...clone(src), id: uid('p'), name: String(input.name || `${src.name} 2`) };
+      work.pages.splice(work.pages.indexOf(src) + 1, 0, copy);
+      const copied = [];
+      for (const m of work.modules.filter((x) => !x.pages.includes('*') && x.pages.includes(src.id))) {
+        const place = placementOn(m, src.id);
+        const c = { ...clone(m), id: uid('m'), pages: [copy.id], placements: {}, region: place.region, order: place.order, width: place.width, height: place.height, insteadOf: '' };
+        work.modules.push(c);
+        copied.push({ from: m.id, id: c.id, type: c.type, title: c.title, insteadOf: m.insteadOf });
+      }
+      // "instead of" between modules of the page points to the copies
+      for (const c of copied) {
+        const target = copied.find((x) => x.from === c.insteadOf);
+        if (target) work.modules.find((x) => x.id === c.id).insteadOf = target.id;
+        delete c.insteadOf;
+      }
+      return { result: { id: copy.id, modules: copied }, change: { kind: 'add', what: 'page', name: copy.name } };
     }
     case 'remove_page': {
       const p = page(input.id);

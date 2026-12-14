@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { Bot, Check, Loader2, Minus, Pencil, Plus, RotateCcw, Send, Settings2, Sparkles, Undo2, X } from 'lucide-react';
@@ -6,6 +6,9 @@ import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { errorMessage } from '@/lib/api';
+import { configDiff } from '@/lib/diff';
+import { DiffList } from '@/components/changes-dialog';
+import { useConfirm } from '@/components/confirm';
 import { useStore } from '@/lib/store';
 import { TAB_EVENT, TAB_KEY } from '@/views/general-view';
 import type { Module, Page, Values } from '@/lib/shared';
@@ -18,9 +21,15 @@ type Turn = {
   error?: boolean;
   /** what this answer cost (USD, approximate) */
   cost?: number;
-  /** pages and modules before this turn's changes – for "Undo" */
+  /** pages, modules and general settings before the proposal was applied – for "Undo" */
   before?: string;
+  /** what the assistant proposes (pages, modules, the general settings it may change) */
+  proposal?: Proposal;
+  /** the working copy the proposal was made for (JSON) – the diff is shown against it */
+  base?: string;
+  status?: 'pending' | 'applied' | 'discarded' | 'superseded';
 };
+type Proposal = { pages: Page[]; modules: Module[]; general: Values };
 
 const EXAMPLES = [
   'A morning page with the weather, my calendar and the next departures from my stop',
@@ -28,6 +37,7 @@ const EXAMPLES = [
   'Add the waste collection to every page, bottom right',
   'Make the calendar on the first page use the full height',
   'Make the mirror darker at night and the text a little larger',
+  'Make a copy of my first page for the weekend, without the departures',
 ];
 
 const ICONS = { add: Plus, update: Pencil, remove: Minus };
@@ -55,6 +65,7 @@ export function AssistantButton() {
 
 function AssistantPanel({ onClose }: { onClose: () => void }) {
   const { cfg, touch, t, lang, setView } = useStore();
+  const confirm = useConfirm();
   const [turns, setTurns] = useState<Turn[]>(() => saved.turns);
   const [steps, setSteps] = useState<Change[]>([]);
   const [text, setText] = useState('');
@@ -78,6 +89,9 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
   }, [busy, onClose]);
 
   const snapshot = () => JSON.stringify({ pages: cfg.pages, modules: cfg.modules, general: cfg.general });
+  // the working copy with a proposal on top
+  const withProposal = (p: Proposal) => ({ ...cfg, pages: p.pages, modules: p.modules, general: { ...cfg.general, ...p.general } });
+  const pending = [...turns].reverse().find((x) => x.status === 'pending');
   const restore = (json: string) => {
     const s = JSON.parse(json) as { pages: Page[]; modules: Module[]; general: Values };
     cfg.pages = s.pages;
@@ -93,12 +107,14 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     setTurns((x) => [...x, { role: 'user', text: msg }]);
     setSteps([]);
     setBusy(true);
-    const before = snapshot();
+    // a proposal not applied yet: the assistant goes on from it (and its new proposal replaces it)
+    const open = pending?.proposal;
+    const base = open ? pending!.base! : snapshot();
     try {
       const res = await fetch('/api/admin/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: msg, sessionId: sessionRef.current, config: cfg, lang }),
+        body: JSON.stringify({ text: msg, sessionId: sessionRef.current, config: open ? withProposal(open) : cfg, lang }),
       });
       if (res.status === 401) {
         location.href = '/admin/';
@@ -130,20 +146,32 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
       if (!final) throw new Error('The connection was interrupted.');
       if (final.type === 'error') throw Object.assign(new Error(final.error), { cost: final.cost });
       sessionRef.current = saved.sessionId = final.sessionId;
-      if (final.config) {
-        cfg.pages = final.config.pages;
-        cfg.modules = final.config.modules;
-        Object.assign(cfg.general, final.config.general || {});
-        touch();
-        toast.success(t('Changes applied – check them and save.'));
-      }
-      setTurns((x) => [...x, { role: 'assistant', text: final.reply || t('Done.'), changes: final.changes, before: final.config ? before : undefined, cost: final.cost }]);
+      // nothing changes yet: the proposal is shown with its differences, the user applies it
+      const proposal: Proposal | undefined = final.config ? { ...final.config, general: final.config.general || {} } : undefined;
+      setTurns((x) => [
+        ...x.map((y) => (proposal && y.status === 'pending' ? { ...y, status: 'superseded' as const } : y)),
+        { role: 'assistant', text: final.reply || t('Done.'), changes: final.changes, cost: final.cost, ...(proposal ? { proposal, base, status: 'pending' as const } : {}) },
+      ]);
     } catch (err) {
       setTurns((x) => [...x, { role: 'assistant', text: t(errorMessage(err)), error: true, cost: (err as { cost?: number }).cost }]);
     } finally {
       setSteps([]);
       setBusy(false);
     }
+  };
+
+  const setStatus = (turn: Turn, patch: Partial<Turn>) => setTurns((all) => all.map((y) => (y === turn ? { ...y, ...patch } : y)));
+  const apply = async (turn: Turn) => {
+    // changed by hand since the proposal was made: those edits would be replaced
+    if (snapshot() !== turn.base && !(await confirm({ title: t('Apply the proposal?'), description: t('You changed something yourself since the assistant made this proposal. Applying it replaces pages, modules and the settings it touches with the proposal.'), action: t('Apply') }))) return;
+    const before = snapshot();
+    const p = turn.proposal!;
+    cfg.pages = p.pages;
+    cfg.modules = p.modules;
+    Object.assign(cfg.general, p.general);
+    touch();
+    setStatus(turn, { status: 'applied', before });
+    toast.success(t('Changes applied – check them and save.'));
   };
 
   const openSettings = () => {
@@ -195,7 +223,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
           {turns.length === 0 && (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                {t('Describe what the mirror should show – the assistant creates pages and modules for you. You check the changes and save them yourself.')}
+                {t('Describe what the mirror should show – the assistant proposes pages, modules and settings, shows you exactly what would change, and you decide.')}
               </p>
               <div className="flex flex-col gap-1.5">
                 {EXAMPLES.map((x) => (
@@ -215,12 +243,31 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
                 <p className="whitespace-pre-wrap">{x.text}</p>
                 {!!x.changes?.length && <ChangeList changes={x.changes} />}
                 {!!x.cost && <p className="mt-1.5 text-[11px] text-muted-foreground">{t('Cost of this answer: about {amount}', { amount: money(x.cost, lang) })}</p>}
-                {x.before && (
-                  <Button size="sm" variant="ghost" className="mt-1 -ml-2 h-7 text-muted-foreground" disabled={busy}
-                    onClick={() => { restore(x.before!); setTurns((all) => all.map((y) => (y === x ? { ...y, before: undefined, text: `${y.text}\n\n${t('(Undone)')}` } : y))); }}>
-                    <Undo2 />
-                    {t('Undo these changes')}
-                  </Button>
+                {x.proposal && x.status === 'pending' && (
+                  <ProposalView base={x.base!} next={withProposal(x.proposal)}>
+                    <Button size="sm" onClick={() => apply(x)} disabled={busy}>
+                      <Check />
+                      {t('Apply')}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setStatus(x, { status: 'discarded' })} disabled={busy}>
+                      <X />
+                      {t('Discard')}
+                    </Button>
+                  </ProposalView>
+                )}
+                {x.status === 'superseded' && <p className="mt-2 text-xs text-muted-foreground">{t('Replaced by the next proposal.')}</p>}
+                {x.status === 'discarded' && <p className="mt-2 text-xs text-muted-foreground">{t('Discarded – nothing was changed.')}</p>}
+                {x.status === 'applied' && (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1"><Check className="size-3.5 text-success" />{t('Applied – not saved yet')}</span>
+                    {x.before && (
+                      <Button size="sm" variant="ghost" className="h-7 text-muted-foreground" disabled={busy}
+                        onClick={() => { restore(x.before!); setStatus(x, { status: 'discarded', before: undefined }); }}>
+                        <Undo2 />
+                        {t('Undo')}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -258,6 +305,23 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** What a proposal would change, field by field (old → new), with the buttons to decide. */
+function ProposalView({ base, next, children }: { base: string; next: Values; children: ReactNode }) {
+  const { t } = useStore();
+  const entries = useMemo(() => configDiff(base, next, t), [base, next, t]);
+  return (
+    <div className="mt-2 flex flex-col gap-2 border-t border-foreground/10 pt-2">
+      <p className="text-xs font-medium">{entries.length ? t('Proposed changes – nothing is changed until you apply them:') : t('This proposal changes nothing.')}</p>
+      {entries.length > 0 && (
+        <div className="max-h-72 overflow-y-auto rounded-lg bg-background/60 p-2">
+          <DiffList entries={entries} compact />
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
   );
 }
 

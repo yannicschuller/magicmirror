@@ -68,7 +68,7 @@ export function ChangesDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 /** The grouped list of differences (general / pages / modules), old → new per field. */
-export function DiffList({ entries }: { entries: DiffEntry[] }) {
+export function DiffList({ entries, compact = false }: { entries: DiffEntry[]; compact?: boolean }) {
   const { t } = useStore();
   return (
           <div className="flex flex-col gap-5">
@@ -93,7 +93,7 @@ export function DiffList({ entries }: { entries: DiffEntry[] }) {
                       {e.changes.length > 0 && (
                         <div className="divide-y font-mono text-xs">
                           {e.changes.map((c, j) => (
-                            <div key={j} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] sm:gap-3">
+                            <div key={j} className={compact ? 'grid gap-1 px-3 py-2' : 'grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] sm:gap-3'}>
                               <div className="font-sans text-muted-foreground">{c.label}</div>
                               <div className="flex min-w-0 flex-col gap-0.5">
                                 {c.from && (
