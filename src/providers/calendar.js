@@ -6,6 +6,7 @@ import { publicHolidaysBetween, schoolHolidaysBetween } from './holidays.js';
 import { resolveLocation } from '../../public/shared/modules.js';
 import { computeTravel, geocode } from './route.js';
 import { travelTransitBase } from './trip.js';
+import { cachedExpansion } from './ical.js';
 
 const GRID_LIMIT = 300;
 
@@ -174,7 +175,7 @@ export async function calendar(settings, cfg, mod) {
           const until = new Date(now.getTime() + days * DAY);
           const untilKey = dayKey(until);
           const ics = await loadIcs(c.url);
-          const items = filterEvents(expandCalendarIcs(ics, from, new Date(Math.max(until.getTime(), gridEnd))), s);
+          const items = filterEvents(cachedExpansion('calendar', ics, from, new Date(Math.max(until.getTime(), gridEnd)), expandCalendarIcs), s);
           for (const it of items) {
             if (s.travelCard && !c.busyOnly && !it.allDay && it.location && it.status !== 'CANCELLED') {
               travelEvents.push({ title: it.title, location: it.location, start: it.start, allDay: false });

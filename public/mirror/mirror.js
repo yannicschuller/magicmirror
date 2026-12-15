@@ -84,51 +84,109 @@ function applyTheme(g) {
 }
 
 // ---- modules ------------------------------------------------------------------
+function destroyInst(inst) {
+  clearInterval(inst.tickTimer);
+  clearTimeout(inst.fetchTimer);
+  clearTimeout(inst.fadeTimer);
+  try { inst.api.destroy?.(); } catch (err) { console.error(err); }
+  sizeWatch?.unobserve(inst.wrap);
+}
+
 function destroyAll() {
-  for (const inst of instances) {
-    clearInterval(inst.tickTimer);
-    clearTimeout(inst.fetchTimer);
-    clearTimeout(inst.fadeTimer);
-    try { inst.api.destroy?.(); } catch (err) { console.error(err); }
-  }
+  for (const inst of instances) destroyInst(inst);
   instances = [];
   sizeWatch?.disconnect();
   grid.querySelectorAll('.region').forEach((r) => (r.innerHTML = ''));
 }
 
-function build() {
-  destroyAll();
-  const ctx = { general: config.general, fmt: makeFmt(config.general) };
-  const mods = config.modules.filter((m) => m.enabled && renderers[m.type]).sort((a, b) => a.order - b.order);
-  for (const mod of mods) {
-    const region = grid.querySelector(`.region[data-region="${mod.region}"]`);
-    const wrap = document.createElement('section');
-    wrap.className = `module mod-${mod.type}${mod.height === 'fill' ? ' fill' : ''}${mod.width === 'half' ? ' half' : ''} off`;
-    wrap.dataset.id = mod.id;
-    wrap.innerHTML = `${mod.title ? `<header class="mod-title">${esc(mod.title)}</header>` : ''}<div class="mod-body"><div class="dim small loading">${ctx.fmt.t('Loading …')}</div></div>`;
-    wrap.dataset.order = String(mod.order);
-    region.append(wrap); // default position; moved per page in place()
-    sizeWatch?.observe(wrap);
-    const body = wrap.querySelector('.mod-body');
-    let api;
-    try {
-      // power saving: clocks without seconds (one update per minute instead of per second)
-      const m = config.general.ecoMode && mod.type === 'clock' ? { ...mod, settings: { ...mod.settings, showSeconds: false, showSecondHand: false } } : mod;
-      api = renderers[mod.type](body, m, ctx, mod.region) || {};
-    } catch (err) {
-      console.error(mod.type, err);
-      body.innerHTML = `<div class="err small">${esc(err.message)}</div>`;
-      api = {};
-    }
-    const inst = { mod, wrap, api, visible: false, lastFetch: 0, type: MODULE_TYPES[mod.type] };
-    if (api.tick && api.tickEvery) inst.tickTimer = setInterval(() => inst.visible && !paused(inst) && api.tick(), api.tickEvery);
-    instances.push(inst);
-    if (watched(inst)) loadData(inst); // needed to decide whether its page rotates
+// What a module's rendering depends on. Same signature → the module is kept as it is (DOM,
+// data, timers) when the configuration changes; position, size, pages and title are applied
+// without rebuilding it. Only the aircraft map depends on its area (full screen or not).
+const renderSig = (mod) => JSON.stringify([mod.type, mod.settings, mod.type === 'flights' ? mod.region : '']);
+// General settings the renderers use (formats, places, colours in maps, power saving) – a
+// change rebuilds everything. Fonts, colours, margins, night mode … are applied by CSS.
+const generalSig = (g) => JSON.stringify([g.locale, g.timezone, g.location, g.accentColor, g.ecoMode]);
+let builtGeneral = null;
+const ctx = { general: null, fmt: null };
+
+function createInst(mod) {
+  const region = grid.querySelector(`.region[data-region="${mod.region}"]`);
+  const wrap = document.createElement('section');
+  wrap.className = `module mod-${mod.type}${mod.height === 'fill' ? ' fill' : ''}${mod.width === 'half' ? ' half' : ''} off`;
+  wrap.dataset.id = mod.id;
+  wrap.innerHTML = `${mod.title ? `<header class="mod-title">${esc(mod.title)}</header>` : ''}<div class="mod-body"><div class="dim small loading">${ctx.fmt.t('Loading …')}</div></div>`;
+  wrap.dataset.order = String(mod.order);
+  region.append(wrap); // default position; moved per page in place()
+  sizeWatch?.observe(wrap);
+  const body = wrap.querySelector('.mod-body');
+  let api;
+  try {
+    // power saving: clocks without seconds (one update per minute instead of per second)
+    const m = config.general.ecoMode && mod.type === 'clock' ? { ...mod, settings: { ...mod.settings, showSeconds: false, showSecondHand: false } } : mod;
+    api = renderers[mod.type](body, m, ctx, mod.region) || {};
+  } catch (err) {
+    console.error(mod.type, err);
+    body.innerHTML = `<div class="err small">${esc(err.message)}</div>`;
+    api = {};
   }
+  const inst = { mod, wrap, api, visible: false, lastFetch: 0, type: MODULE_TYPES[mod.type], sig: renderSig(mod) };
+  if (api.tick && api.tickEvery) inst.tickTimer = setInterval(() => inst.visible && !paused(inst) && api.tick(), api.tickEvery);
+  return inst;
+}
+
+// A kept module gets its new configuration: title, and (in place()) position and size.
+function updateInst(inst, mod) {
+  inst.mod = mod;
+  let head = inst.wrap.querySelector(':scope > .mod-title');
+  if (mod.title && !head) {
+    head = document.createElement('header');
+    head.className = 'mod-title';
+    inst.wrap.prepend(head);
+  }
+  if (head && !mod.title) head.remove();
+  else if (head && head.textContent !== mod.title) head.textContent = mod.title;
+  inst.wrap.dataset.order = String(mod.order);
+  if (inst.lastData !== undefined) applyContent(inst); // "only when it has something to show" may have changed
+}
+
+// Builds the modules of the current configuration. On a configuration change (saving in the
+// admin, the admin's live preview) unchanged modules are kept – no re-render, no new data.
+function build() {
+  const g = generalSig(config.general);
+  if (g !== builtGeneral) destroyAll();
+  builtGeneral = g;
+  ctx.general = config.general;
+  ctx.fmt = makeFmt(config.general);
+  const mods = config.modules.filter((m) => m.enabled && renderers[m.type]).sort((a, b) => a.order - b.order);
+  const old = new Map(instances.map((i) => [i.mod.id, i]));
+  const next = [];
+  const created = [];
+  for (const mod of mods) {
+    const prev = old.get(mod.id);
+    if (prev && prev.sig === renderSig(mod)) {
+      old.delete(mod.id);
+      updateInst(prev, mod);
+      next.push(prev);
+    } else {
+      const inst = createInst(mod);
+      next.push(inst);
+      created.push(inst);
+    }
+  }
+  // removed or changed modules
+  for (const inst of old.values()) {
+    destroyInst(inst);
+    inst.wrap.remove();
+  }
+  instances = next;
+  // needed to decide whether its page rotates (after all modules exist: "watched" looks at pages)
+  for (const inst of instances) if (watched(inst) && (created.includes(inst) || inst.lastData === undefined) && !inst.fetchTimer) loadData(inst);
   // ?page=<id> pins a page regardless of its schedule.
   pages = pinnedPage && config.pages.some((p) => p.id === pinnedPage) ? config.pages : activePages(config, new Date(), hiddenByContent, hasContent, display);
   const pinned = pages.findIndex((p) => p.id === pinnedPage);
   showPage(pinned >= 0 ? pinned : Math.min(pageIndex, pages.length - 1), true);
+  clearTimeout(layoutTimer);
+  layoutTimer = setTimeout(layoutFill, 50);
 }
 
 function refreshSeconds(inst) {
