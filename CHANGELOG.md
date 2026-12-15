@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New module: rain radar – animated DWD radar map of the last hour and the next two hours (nowcast), when rain starts or stops at your location, optionally only shown when rain is coming; Germany and neighbouring regions, no API key
 - New module: Tracearr – who is watching what on Jellyfin, Plex or Emby right now (poster, viewer, device, direct play / transcode, progress) and today's plays
 - Layout tests: screenshot comparison with local reference images (`UPDATE_BASELINE=1`), diff images and an HTML report
 - AI assistant in the admin: describe pages in your own words and Claude sets up pages, modules and display settings (own API key under *General → AI assistant*; Opus 5.5, Sonnet 5.5 or Haiku 5.5). Changes arrive unsaved and can be undone; secrets are never shown to it; each answer shows its approximate cost

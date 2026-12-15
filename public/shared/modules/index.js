@@ -19,5 +19,6 @@ import energy from './energy.js';
 import nowplaying from './nowplaying.js';
 import status from './status.js';
 import tracearr from './tracearr.js';
+import radar from './radar.js';
 
-export default [news, homeassistant, tasks, fuel, sky, football, calendar, countdown, parcels, airpollen, bikes, nightsky, pistatus, network, github, energy, nowplaying, status, tracearr];
+export default [news, homeassistant, tasks, fuel, sky, football, calendar, countdown, parcels, airpollen, bikes, nightsky, pistatus, network, github, energy, nowplaying, status, tracearr, radar];

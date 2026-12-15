@@ -27,6 +27,10 @@ export const CONDITIONS = {
     label: 'Only show while something is playing',
     test: (d) => (d.streams || []).some((s) => s.state === 'playing'),
   },
+  radar: {
+    label: 'Only show when rain is falling or coming at your location',
+    test: (d) => !!d.summary && d.summary.kind !== 'none',
+  },
   energy: {
     label: 'Only show when electricity is cheap right now',
     test: (d) => d.current?.level === 'cheap',

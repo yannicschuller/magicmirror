@@ -39,6 +39,7 @@
 | **Clock & date** | Time, date, week number | local |
 | **Weather** | Current conditions, hourly and 7-day forecast, sunrise and sunset | [Open-Meteo](https://open-meteo.com) (no API key) |
 | **Weather hints** | "Don't forget your umbrella!", "Don't forget sunscreen!" (UV), frost/ice, snow, heat, storm, plus official DWD warnings | Open-Meteo, [Bright Sky](https://brightsky.dev) |
+| **Rain radar** | Animated radar map of the last hour and the DWD forecast for the next two hours, with "Rain from 15:40 · in 25 min" for your location; optionally only shown when rain is coming | [DWD](https://www.dwd.de) radar via [Bright Sky](https://brightsky.dev) (no API key; Germany and neighbouring regions) |
 | **Calendar** | Any number of iCal/ICS calendars, each with its own **color and icon** (20 icons). Keyword icons (birthday → cake, doctor → cross, …). Recurring events, 4 styles, legend | Google, Nextcloud, iCloud, Outlook, … |
 | **Waste collection** | Next pickups with colored bins and a "put it out tonight" reminder | Search by town/address (`waste` profile), iCal file from your waste company, or fixed intervals |
 | **Formula 1** | Next race: all sessions in local time, countdown / LIVE, track weather, last year's winner, last podium, driver and constructor standings | [Jolpica (Ergast)](https://github.com/jolpica/jolpica-f1), Open-Meteo |

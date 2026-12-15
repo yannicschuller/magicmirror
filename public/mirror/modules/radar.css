@@ -1,0 +1,34 @@
+/* Rain radar: summary line, map with the radar canvas, timeline, legend. */
+.radar { display: flex; flex-direction: column; gap: 1vmin; }
+.radar .rd-map { position: relative; width: 100%; aspect-ratio: 1 / 1; max-height: 35vh; border-radius: 1.2vmin; overflow: hidden; background: #0b0d12; }
+.radar.full .rd-map { aspect-ratio: auto; max-height: none; flex: 1 1 auto; border-radius: 0; }
+.radar.full { height: 100%; }
+.radar .rd-canvas { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; }
+.radar .leaflet-container { background: #0b0d12; }
+.radar .leaflet-control-attribution { font-size: 1.1vmin; background: rgba(0, 0, 0, 0.45) !important; color: rgba(255, 255, 255, 0.55); }
+.radar .leaflet-control-attribution a { color: inherit; }
+.radar .rd-sum { overflow-wrap: anywhere; }
+.radar .rd-sum .rd-ico { display: inline-block; width: 1.1em; margin-right: 0.35em; vertical-align: -0.15em; opacity: 0.85; }
+.radar .rd-sum .rd-ico svg { display: block; width: 100%; height: auto; }
+.radar .rd-sum.kind-none { opacity: 0.7; }
+.radar .rd-sum.kind-starts .rd-ico, .radar .rd-sum.kind-continues .rd-ico { color: #7cc4ff; opacity: 1; }
+.radar .rd-line { display: flex; min-width: 0; align-items: center; gap: 1.2vmin; font-variant-numeric: tabular-nums; }
+.radar .rd-clock { flex: none; min-width: 4.2ch; }
+.radar .rd-tag { flex: 0 1 auto; font-size: 0.75em; opacity: 0.6; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radar .rd-tag.fc { color: #7cc4ff; opacity: 0.9; }
+.radar .rd-tag.now { opacity: 0.9; }
+.radar .rd-bar { position: relative; flex: 1 1 4vmin; min-width: 4vmin; height: 0.6vmin; min-height: 3px; border-radius: 1vmin; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.radar .rd-fill { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.7); transform-origin: left center; transform: scaleX(0); will-change: transform; }
+.radar .rd-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent, #7cc4ff); }
+.radar .rd-legend { display: flex; align-items: center; gap: 1vmin; }
+.radar .rd-legend i { flex: 1 1 auto; height: 0.8vmin; min-height: 4px; border-radius: 1vmin; }
+/* The map is square when there is room and shrinks (down to a strip) when the region is
+   full; with "fill height" it takes the region's free height. */
+.mod-radar.rd-flex { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; }
+.mod-radar.rd-flex.fill { flex: 1 1 auto; }
+.mod-radar.rd-flex > .mod-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.mod-radar.rd-flex .radar { flex: 1 1 auto; min-height: 0; padding-bottom: 3.5vmin; }
+.mod-radar.rd-flex .radar > .rd-map { flex: 0 1 auto; min-height: 10vmin; }
+.mod-radar.rd-flex.fill .radar > .rd-map { flex: 1 1 0; aspect-ratio: auto; max-height: none; }
+.mod-radar.rd-flex .rd-sum, .mod-radar.rd-flex .rd-line, .mod-radar.rd-flex .rd-legend { flex: none; }
+.mod-radar.half:not(.fill) .radar > .rd-map { max-height: 22vh; }
