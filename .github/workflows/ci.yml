@@ -30,7 +30,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Check shell scripts
-        run: shellcheck install.sh kiosk/start.sh updater/update.sh
+        run: shellcheck install.sh docker-entrypoint.sh kiosk/start.sh kiosk/splash/install-splash.sh updater/update.sh
 
   images:
     needs: test

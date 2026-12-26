@@ -21,10 +21,15 @@ export default function render(el, mod, ctx) {
 
   const summary = (d) => {
     const ok = d.problems === 0;
-    const text = ok
+    // neither up nor a problem: unknown, pending or in maintenance – then not "all" are running
+    const other = ok ? ['unknown', 'pending', 'maintenance'].find((st) => d.services.some((x) => x.status === st)) : null;
+    const up = other ? d.services.filter((x) => x.status === 'up').length : 0;
+    const text = other
+      ? t('{up} of {n} services running', { up, n: d.total })
+      : ok
       ? (d.total === 1 ? t('Service running') : t('All {n} services running', { n: d.total }))
       : t('{p} of {n} with problems', { p: d.problems, n: d.total });
-    return `<div class="st-summary ${ok ? 'ok' : 'bad'}"><span class="st-dot st-${ok ? 'up' : d.services.some((x) => x.status === 'down') ? 'down' : 'degraded'}"></span>${esc(text)}</div>`;
+    return `<div class="st-summary ${other ? '' : ok ? 'ok' : 'bad'}"><span class="st-dot st-${other || (ok ? 'up' : d.services.some((x) => x.status === 'down') ? 'down' : 'degraded')}"></span>${esc(text)}</div>`;
   };
 
   // a history needs a few points to say something

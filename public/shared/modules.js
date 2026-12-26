@@ -443,7 +443,7 @@ export const GENERAL_GROUPS = [
 export const GENERAL_FIELDS = [
   { group: 'basics', key: 'name', label: 'Mirror name', type: 'text', default: 'Magic Mirror' },
   { group: 'basics', key: 'location', label: 'Location (weather, flights, …)', type: 'location', default: { name: 'Berlin', lat: 52.52, lon: 13.405 } },
-  { group: 'basics', key: 'timezone', label: 'Time zone', type: 'text', default: 'Europe/Berlin' },
+  { group: 'basics', key: 'timezone', label: 'Time zone', type: 'timezone', default: 'Europe/Berlin' },
   { group: 'basics', key: 'displays', label: 'Mirrors (several screens with their own pages)', type: 'list', itemLabel: 'Mirror', default: [], fields: [
     { key: 'name', label: 'Name', type: 'text', default: '', placeholder: 'Flur' },
     { key: 'id', label: 'URL name', type: 'text', default: '', placeholder: 'flur' },
@@ -530,12 +530,12 @@ export const GENERAL_FIELDS = [
   { group: 'backup', key: 'backupSmb', label: 'Also copy to a network share (SMB / NAS)', type: 'bool', default: false },
   { group: 'backup', key: 'backupSmbShare', label: 'Share (//server/share/folder)', type: 'text', default: '', placeholder: '//nas.local/backup/magicmirror', showIf: { backupSmb: true },
     help: 'Needs the updater (profile "autoupdate").' },
-  { group: 'backup', key: 'backupSmbUser', label: 'User name', type: 'text', default: '', showIf: { backupSmb: true } },
+  { group: 'backup', key: 'backupSmbUser', label: 'User name', type: 'text', default: '', secret: true, showIf: { backupSmb: true } },
   { group: 'backup', key: 'backupSmbPassword', label: 'Password', type: 'text', default: '', secret: true, showIf: { backupSmb: true } },
   { group: 'backup', key: 'backupWebdav', label: 'Also upload via WebDAV (Nextcloud, …)', type: 'bool', default: false },
-  { group: 'backup', key: 'backupWebdavUrl', label: 'Folder URL', type: 'text', default: '', placeholder: 'https://cloud.example.com/remote.php/dav/files/<user>/Backups/magicmirror', showIf: { backupWebdav: true },
+  { group: 'backup', key: 'backupWebdavUrl', label: 'Folder URL', type: 'text', default: '', secret: true, placeholder: 'https://cloud.example.com/remote.php/dav/files/<user>/Backups/magicmirror', showIf: { backupWebdav: true },
     help: 'Nextcloud: Files → Settings (bottom left) shows the WebDAV address; append a folder. Use an app password (Settings → Security).' },
-  { group: 'backup', key: 'backupWebdavUser', label: 'User name', type: 'text', default: '', showIf: { backupWebdav: true } },
+  { group: 'backup', key: 'backupWebdavUser', label: 'User name', type: 'text', default: '', secret: true, showIf: { backupWebdav: true } },
   { group: 'backup', key: 'backupWebdavPassword', label: 'Password / app password', type: 'text', default: '', secret: true, showIf: { backupWebdav: true } },
   { group: 'system', key: 'controlToken', label: 'Token for the control API (Homey, Shortcuts, Home Assistant …)', type: 'text', default: '', secret: true, generate: true,
     help: 'Switch the screen, change pages or shut down via HTTP: <mirror address>/api/control/… with the header "Authorization: Bearer <this token>" (or ?token=… for tools without headers). Commands: screen/on, screen/off, screen/night, screen/auto (optionally ?minutes=60), page/next, page/prev, page/<page name>, page/hold, page/resume, reload, power/shutdown, power/reboot, status. Empty = API off. Changing the token locks out old automations.' },
@@ -557,6 +557,21 @@ const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
 const identity = (s) => s;
 
+// A time zone the runtime knows – with any other one all date formatting throws.
+export function validTimezone(tz) {
+  if (typeof tz !== 'string' || !tz) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// URL name of a mirror (general.displays): "Bad oben" → "bad-oben"; without one, from its name.
+export const displaySlug = (s) => String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const displayId = (d) => displaySlug(d?.id || d?.name);
+
 function coerce(field, value, t) {
   const def = typeof field.default === 'function' ? field.default(t) : field.default;
   if (value === undefined || value === null) {
@@ -571,6 +586,7 @@ function coerce(field, value, t) {
       if (field.max !== undefined) n = Math.min(field.max, n);
       return n;
     }
+    case 'timezone': return validTimezone(String(value).trim()) ? String(value).trim() : def;
     case 'select': return field.options.some((o) => o.value === String(value)) ? String(value) : def;
     case 'multiselect': return Array.isArray(value) ? value.filter((v) => field.options.some((o) => o.value === v)) : clone(def);
     case 'list': return Array.isArray(value) ? value.filter((v) => v && typeof v === 'object').map((item) => applyDefaults(field.fields, item, t)) : clone(def);
@@ -582,7 +598,11 @@ function coerce(field, value, t) {
     case 'wasteService': {
       if (typeof value !== 'object' || !/^[a-z0-9_]+$/.test(String(value.source || ''))) return null;
       const obj = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? clone(o) : {});
-      return { source: String(value.source), title: String(value.title || value.source), args: obj(value.args), labels: obj(value.labels) };
+      return {
+        source: String(value.source), title: String(value.title || value.source), args: obj(value.args), labels: obj(value.labels),
+        // arguments that came with the picked service (not typed by the user) – the admin hides them
+        ...(Array.isArray(value.presets) ? { presets: value.presets.map(String) } : {}),
+      };
     }
     default: return String(value);
   }
@@ -679,10 +699,9 @@ export function normalizeConfig(input, fallbackLocale = DEFAULT_LOCALE) {
   const tr = translator(langOf(d.general.locale));
   const general = applyDefaults(GENERAL_FIELDS, { ...d.general, ...(c.general || {}) }, tr);
   // mirrors: URL names become slugs ("Bad oben" → "bad-oben"), unique
-  const slug = (s) => String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const displayIds = new Set();
   general.displays = general.displays
-    .map((x) => ({ name: String(x.name || ''), id: slug(x.id || x.name) }))
+    .map((x) => ({ name: String(x.name || ''), id: displayId(x) }))
     .filter((x) => x.id && !displayIds.has(x.id) && displayIds.add(x.id));
 
   const seen = new Set();
@@ -693,7 +712,10 @@ export function normalizeConfig(input, fallbackLocale = DEFAULT_LOCALE) {
       while (seen.has(id) || id === '*') id = uid('p');
       seen.add(id);
       const duration = Math.min(3600, Math.max(5, Number(p.duration) || 30));
-      return { id, name: String(p.name || tr('Page')), duration, enabled: p.enabled !== false, ...normalizePageOptions(p) };
+      const options = normalizePageOptions(p);
+      // the same URL names as above; mirrors that no longer exist do not hide the page
+      options.displays = [...new Set(options.displays.map(displaySlug))].filter((x) => displayIds.has(x));
+      return { id, name: String(p.name || tr('Page')), duration, enabled: p.enabled !== false, ...options };
     });
   if (!pages.length) pages = d.pages;
   const pageIds = new Set(pages.map((p) => p.id));

@@ -162,3 +162,16 @@ test('provider: no stations configured', async () => {
   const d = await provider(settings, cfg);
   assert.deepEqual(d.stations, []);
 });
+
+test('provider: errors are not asked for again right away', async () => {
+  const mocked = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = async () => { n++; return new Response('{}', { status: 503 }); };
+  try {
+    const s = applyDefaults(schema.fields, { apiKey: 'test-key-err' });
+    for (let i = 0; i < 3; i++) await assert.rejects(provider(s, cfg));
+    assert.equal(n, 1);
+  } finally {
+    globalThis.fetch = mocked;
+  }
+});

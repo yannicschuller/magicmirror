@@ -21,6 +21,20 @@ function storedLang(): string | null {
 }
 const autoLang = (cfg: Config | null) => langOf(cfg?.general?.locale || navigator.language);
 
+// Saves the config. The server refuses it (conflict) when somebody else saved since it was loaded –
+// except when that was this very save, whose answer got lost (server restart, network).
+async function putConfig(snapshot: string, force: boolean): Promise<Config> {
+  try {
+    return await api<Config>(`/config${force ? '?force=1' : ''}`, { method: 'PUT', body: snapshot });
+  } catch (err) {
+    if (!(err as { conflict?: boolean }).conflict) throw err;
+    const current = await api<Config>('/config').catch(() => null);
+    const content = (c: Config) => JSON.stringify({ ...c, updatedAt: null });
+    if (current && content(current) === content(JSON.parse(snapshot))) return current;
+    throw err;
+  }
+}
+
 type Store = {
   /** The working copy. Edited in place; call `touch()` after every mutation. */
   cfg: Config;
@@ -29,7 +43,13 @@ type Store = {
   touch: () => void;
   /** Replace working copy and saved state (after load / save / import / reset). */
   setConfig: (cfg: Config) => void;
-  save: () => Promise<void>;
+  /** force: also when the configuration was changed elsewhere meanwhile */
+  save: (force?: boolean) => Promise<void>;
+  /** the last save was refused: the configuration was changed elsewhere (other browser, phone) */
+  conflict: boolean;
+  dismissConflict: () => void;
+  /** load the saved state from the server; unsaved changes are lost */
+  reload: () => Promise<void>;
   discard: () => void;
   saving: boolean;
   /** Serialized saved config – changes whenever the server state changes. */
@@ -70,6 +90,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
   const [saved, setSaved] = useState('');
   const [tick, setTick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lang, setLang] = useState(() => storedLang() || autoLang(null));
   const [view, setViewState] = useState<View>(() => (isView(location.hash.slice(1)) ? (location.hash.slice(1) as View) : 'layout'));
@@ -112,7 +133,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
   const savingRef = useRef<Promise<void> | null>(null);
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
-  const save = useCallback(async () => {
+  const save = useCallback(async (force = false) => {
     const previous = savingRef.current;
     if (previous) {
       await previous.catch(() => {});
@@ -128,13 +149,25 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
       try {
         for (let attempt = 0; ; attempt++) {
           try {
-            const result = await api<Config>('/config', { method: 'PUT', body: snapshot });
-            if (JSON.stringify(cfgRef.current) === snapshot) setConfig(result);
-            else setSaved(snapshot); // edited meanwhile – keep the working copy, the rest stays unsaved
+            const result = await putConfig(snapshot, force);
+            const now = cfgRef.current;
+            if (JSON.stringify(now) === snapshot) setConfig(result);
+            else if (now && !(String(now.updatedAt || '') > String(result.updatedAt || ''))) {
+              // edited meanwhile – keep the working copy, the rest stays unsaved. It is based on
+              // the state just saved now (else the next save would look like a conflict).
+              now.updatedAt = result.updatedAt;
+              setSaved(JSON.stringify({ ...JSON.parse(snapshot), updatedAt: result.updatedAt }));
+            }
+            setConflict(false);
             if (waitToast !== undefined) toast.dismiss(waitToast);
             toast.success(t('Saved – the mirror updates automatically.'));
             return;
           } catch (err) {
+            if ((err as { conflict?: boolean }).conflict) {
+              if (waitToast !== undefined) toast.dismiss(waitToast);
+              setConflict(true);
+              return;
+            }
             // server not reachable (restart during an update): wait up to ~3 minutes
             const unreachable = err instanceof TypeError || /^HTTP 50[234]$/.test(errorMessage(err));
             if (!unreachable || attempt >= 60) throw err;
@@ -158,6 +191,16 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
   }, [setConfig, t]);
 
   const discard = useCallback(() => setConfig(JSON.parse(saved)), [saved, setConfig]);
+
+  const dismissConflict = useCallback(() => setConflict(false), []);
+  const reload = useCallback(async () => {
+    try {
+      setConfig(await api<Config>('/config'));
+      setConflict(false);
+    } catch (err) {
+      toast.error(t(errorMessage(err)));
+    }
+  }, [setConfig, t]);
 
   const setView = useCallback((v: View) => {
     setViewState(v);
@@ -217,6 +260,9 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     touch,
     setConfig,
     save,
+    conflict,
+    dismissConflict,
+    reload,
     discard,
     saving,
     saved,

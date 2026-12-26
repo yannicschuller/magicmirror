@@ -101,8 +101,14 @@ function destroyAll() {
 
 // What a module's rendering depends on. Same signature → the module is kept as it is (DOM,
 // data, timers) when the configuration changes; position, size, pages and title are applied
-// without rebuilding it. Only the aircraft map depends on its area (full screen or not).
-const renderSig = (mod) => JSON.stringify([mod.type, mod.settings, mod.type === 'flights' ? mod.region : '']);
+// without rebuilding it. Only the maps depend on their area (full screen or not).
+const FULLSCREEN_AWARE = new Set(['flights', 'radar']);
+// The area a module is built for: where it sits on the first page that shows it.
+function homeRegion(mod) {
+  const page = config.pages.find((p) => mod.pages.includes('*') || mod.pages.includes(p.id));
+  return page ? placementOn(mod, page.id).region : mod.region;
+}
+const renderSig = (mod) => JSON.stringify([mod.type, mod.settings, FULLSCREEN_AWARE.has(mod.type) && homeRegion(mod) === 'fullscreen']);
 // General settings the renderers use (formats, places, colours in maps, power saving) – a
 // change rebuilds everything. Fonts, colours, margins, night mode … are applied by CSS.
 const generalSig = (g) => JSON.stringify([g.locale, g.timezone, g.location, g.accentColor, g.ecoMode]);
@@ -116,14 +122,14 @@ function createInst(mod) {
   wrap.dataset.id = mod.id;
   wrap.innerHTML = `${mod.title ? `<header class="mod-title">${esc(mod.title)}</header>` : ''}<div class="mod-body"><div class="dim small loading">${ctx.fmt.t('Loading …')}</div></div>`;
   wrap.dataset.order = String(mod.order);
-  region.append(wrap); // default position; moved per page in place()
+  region.append(wrap); // default position; moved per page in place(), sorted in build()
   sizeWatch?.observe(wrap);
   const body = wrap.querySelector('.mod-body');
   let api;
   try {
     // power saving: clocks without seconds (one update per minute instead of per second)
     const m = config.general.ecoMode && mod.type === 'clock' ? { ...mod, settings: { ...mod.settings, showSeconds: false, showSecondHand: false } } : mod;
-    api = renderers[mod.type](body, m, ctx, mod.region) || {};
+    api = renderers[mod.type](body, m, ctx, homeRegion(mod)) || {};
   } catch (err) {
     console.error(mod.type, err);
     body.innerHTML = `<div class="err small">${esc(err.message)}</div>`;
@@ -145,7 +151,6 @@ function updateInst(inst, mod) {
   }
   if (head && !mod.title) head.remove();
   else if (head && head.textContent !== mod.title) head.textContent = mod.title;
-  inst.wrap.dataset.order = String(mod.order);
   if (inst.lastData !== undefined) applyContent(inst); // "only when it has something to show" may have changed
 }
 
@@ -159,6 +164,8 @@ function build() {
   ctx.fmt = makeFmt(config.general);
   const mods = config.modules.filter((m) => m.enabled && renderers[m.type]).sort((a, b) => a.order - b.order);
   const old = new Map(instances.map((i) => [i.mod.id, i]));
+  const currentId = pages[pageIndex]?.id;
+  extraPage = null;
   const next = [];
   const created = [];
   for (const mod of mods) {
@@ -179,14 +186,17 @@ function build() {
     inst.wrap.remove();
   }
   instances = next;
+  instances.forEach((inst, i) => (inst.wrap.dataset.seq = String(i)));
+  grid.querySelectorAll('.region').forEach(sortRegion);
   // needed to decide whether its page rotates (after all modules exist: "watched" looks at pages)
   for (const inst of instances) if (watched(inst) && (created.includes(inst) || inst.lastData === undefined) && !inst.fetchTimer) loadData(inst);
   // ?page=<id> pins a page regardless of its schedule.
   pages = pinnedPage && config.pages.some((p) => p.id === pinnedPage) ? config.pages : activePages(config, new Date(), hiddenByContent, hasContent, display);
   const pinned = pages.findIndex((p) => p.id === pinnedPage);
-  showPage(pinned >= 0 ? pinned : Math.min(pageIndex, pages.length - 1), true);
-  clearTimeout(layoutTimer);
-  layoutTimer = setTimeout(layoutFill, 50);
+  const same = pages.findIndex((p) => p.id === currentId); // the pages may have been reordered
+  showPage(pinned >= 0 ? pinned : same >= 0 ? same : Math.min(pageIndex, pages.length - 1), true);
+  markHalves();
+  scheduleLayout();
 }
 
 function refreshSeconds(inst) {
@@ -200,13 +210,19 @@ async function loadData(inst) {
   if (!inst.api.update) return;
   const every = refreshSeconds(inst);
   inst.lastFetch = Date.now();
+  const run = (inst.run = (inst.run || 0) + 1);
+  const outdated = () => run !== inst.run || !instances.includes(inst); // a newer request is on its way
   try {
+    // A request that never answers must not stop the module for good.
+    const signal = AbortSignal.timeout(90000);
     const res = preview
-      ? await fetch('/api/admin/preview-data?sample=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ module: inst.mod }) })
-      : await fetch(`/api/module/${encodeURIComponent(inst.mod.id)}/data`, { cache: 'no-store' });
+      ? await fetch('/api/admin/preview-data?sample=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ module: inst.mod }), signal })
+      : await fetch(`/api/module/${encodeURIComponent(inst.mod.id)}/data${inst.tag ? `?tag=${inst.tag}` : ''}`, { cache: 'no-store', signal });
     const json = await res.json();
+    if (outdated()) return;
     if (!json.ok) throw new Error(json.error || `HTTP ${res.status}`);
-    if (!instances.includes(inst)) return;
+    // Same data as last time: the server leaves it out – nothing to transfer, parse or draw.
+    if (json.unchanged) json.data = inst.lastData;
     // Offline mode: the server answered with its last good data – show how old it is.
     inst.dataAt = Date.parse(json.fetchedAt) || Date.now();
     // Unchanged data → no re-render (no flicker); the first data fades in.
@@ -218,15 +234,15 @@ async function loadData(inst) {
       clearTimeout(pagesTimer);
       pagesTimer = setTimeout(updatePages, 200);
     }
-    const sig = JSON.stringify(json.data);
+    const sig = json.unchanged ? inst.lastSig : json.tag || JSON.stringify(json.data);
     if (sig !== inst.lastSig) {
       const first = !inst.lastSig;
       inst.lastSig = sig;
+      inst.tag = json.tag || '';
       const wasEmpty = inst.wrap.classList.contains('empty');
       inst.api.update(json.data);
       if (wasEmpty !== inst.wrap.classList.contains('empty')) contentChanged(inst);
-      clearTimeout(layoutTimer);
-      layoutTimer = setTimeout(layoutFill, 50); // a module may have become empty / non-empty
+      scheduleLayout(); // a module may have become empty / non-empty
       if (first) {
         const body = inst.wrap.querySelector('.mod-body');
         body.classList.remove('fade-in');
@@ -235,16 +251,27 @@ async function loadData(inst) {
       }
     }
     inst.wrap.classList.remove('has-error');
+    inst.wrap.querySelector(':scope > .mod-error')?.remove();
     inst.failures = 0;
   } catch (err) {
+    if (outdated()) return;
     inst.failures = (inst.failures || 0) + 1;
     console.warn(`[${inst.mod.type}]`, err.message);
     // Keep the last good render; show the error only if there never was data.
-    if (inst.wrap.querySelector('.loading')) inst.wrap.querySelector('.mod-body').innerHTML = `<div class="err small">${esc(makeFmt(config.general).t(err.message))}</div>`;
+    // (its own element: maps have already built their frame in the body by then)
+    if (inst.lastData === undefined) {
+      inst.wrap.querySelector('.mod-body > .loading')?.remove();
+      let note = inst.wrap.querySelector(':scope > .mod-error');
+      if (!note) {
+        note = document.createElement('div');
+        note.className = 'mod-error err small';
+        inst.wrap.insertBefore(note, inst.wrap.querySelector(':scope > .mod-body'));
+      }
+      note.textContent = ctx.fmt.t(err.message);
+    }
     inst.wrap.classList.add('has-error');
     staleBadge(inst); // the server is unreachable: the last render stays, with its age
   }
-  if (!instances.includes(inst)) return;
   // Retry faster after errors, otherwise follow the module's refresh interval.
   const delay = inst.failures ? Math.min(every || 300, 30 * inst.failures) : refreshSeconds(inst);
   if (delay) inst.fetchTimer = setTimeout(() => ((inst.visible || watched(inst)) && !paused(inst) ? loadData(inst) : (inst.stale = true)), delay * 1000);
@@ -310,9 +337,9 @@ function applyContent(inst) {
   const hide = inst.mod.onlyWithContent && !moduleHasContent(inst.mod.type, inst.lastData, new Date(), config.general.timezone);
   if (hide === inst.wrap.classList.contains('no-content')) return false;
   inst.wrap.classList.toggle('no-content', hide);
+  markHalves();
   contentChanged(inst);
-  clearTimeout(layoutTimer);
-  layoutTimer = setTimeout(layoutFill, 50);
+  scheduleLayout();
   // a page made only of such modules is skipped / comes back (e.g. F1 page on race weekends)
   clearTimeout(pagesTimer);
   pagesTimer = setTimeout(updatePages, 200);
@@ -336,6 +363,7 @@ let pagesTimer = null;
 function updatePages() {
   if (!config || pinnedPage) return false;
   const next = activePages(config, new Date(), hiddenByContent, hasContent, display);
+  if (extraPage && !next.some((p) => p.id === extraPage.id)) next.push(extraPage); // stays until it was left
   if (next.map((p) => p.id).join() === pages.map((p) => p.id).join()) return false;
   const current = pages[pageIndex]?.id;
   pages = next;
@@ -360,16 +388,23 @@ function contentHeight(region) {
 // clock) changes how much room its "fill" neighbours have: lay out again. layoutFill sets
 // the same values when nothing changed, so this settles after one round.
 const sizeWatch = window.ResizeObserver
-  ? new ResizeObserver(() => {
-      clearTimeout(layoutTimer);
-      layoutTimer = setTimeout(layoutFill, 80);
-    })
+  ? new ResizeObserver(() => scheduleLayout(80))
   : null;
 
 // Modules with height "fill" take over empty areas above/below them in their column.
 const COLUMNS = { left: 1, center: 2, right: 3 };
 const ROWS = ['top', 'middle', 'bottom'];
+function scheduleLayout(ms = 50) {
+  clearTimeout(layoutTimer);
+  layoutTimer = setTimeout(layoutFill, ms);
+}
+
+let filled = false; // the last run gave an area more room
 function layoutFill() {
+  // No "fill" module on this page: nothing to measure (measuring forces a layout).
+  const any = instances.some((i) => i.visible && i.wrap.classList.contains('fill'));
+  if (!any && !filled) return;
+  filled = any;
   // modules that currently show nothing (e.g. no weather hints → class "empty") don't occupy their area
   const visible = (region) => instances.some((i) => i.visible && regionOf(i) === region && !i.wrap.classList.contains('empty') && !i.wrap.classList.contains('no-content'));
   for (const [col, colIndex] of Object.entries(COLUMNS)) {
@@ -414,22 +449,39 @@ const FADE_OUT = 350;
 let layoutTimer = null;
 // Position of a module on a page (own position there or its default) – see placementOn.
 function misplaced(inst, page) {
-  const { region, order } = placementOn(inst.mod, page.id);
-  return inst.wrap.parentElement?.dataset.region !== region || Number(inst.wrap.dataset.order) !== order;
+  const { region, order, width, height } = placementOn(inst.mod, page.id);
+  const { wrap } = inst;
+  return wrap.parentElement?.dataset.region !== region || Number(wrap.dataset.order) !== order
+    || wrap.classList.contains('half') !== (width === 'half') || wrap.classList.contains('fill') !== (height === 'fill');
+}
+
+// Areas that currently show a half-width module lay their modules out in rows (CSS "halves").
+function markHalves() {
+  for (const region of grid.children) region.classList.toggle('halves', [...region.children].some((c) => c.matches('.half:not(.off):not(.no-content)')));
+}
+
+// Modules of an area in their order (same order: as in the configuration). Moves only what is
+// out of place – moving an element restarts its animations and streams.
+function sortRegion(region) {
+  const want = [...region.children].sort((a, b) => a.dataset.order - b.dataset.order || a.dataset.seq - b.dataset.seq);
+  let after = null;
+  for (const el of want.reverse()) {
+    if (el.nextSibling !== after) region.insertBefore(el, after);
+    after = el;
+  }
 }
 
 function place(inst, page) {
   // width and height can differ per page
-  const pl = placementOn(inst.mod, page.id);
-  inst.wrap.classList.toggle('half', pl.width === 'half');
-  inst.wrap.classList.toggle('fill', pl.height === 'fill');
   if (!misplaced(inst, page)) return;
-  const { region, order } = pl;
+  const { region, order, width, height } = placementOn(inst.mod, page.id);
+  inst.wrap.classList.toggle('half', width === 'half');
+  inst.wrap.classList.toggle('fill', height === 'fill');
   const target = grid.querySelector(`.region[data-region="${region}"]`);
   if (!target) return;
   inst.wrap.dataset.order = String(order);
-  const before = [...target.children].find((c) => c !== inst.wrap && Number(c.dataset.order) > order);
-  target.insertBefore(inst.wrap, before || null);
+  if (inst.wrap.parentElement !== target) target.append(inst.wrap);
+  sortRegion(target);
 }
 
 // The area a module is in right now (its position on the current page).
@@ -462,6 +514,7 @@ function applyVisibility(immediate = false) {
       const enter = () => {
         place(inst, page);
         cls.remove('off', 'leaving');
+        markHalves();
         if (animate) {
           cls.add('entering');
           void inst.wrap.offsetWidth; // start the transition from the "entering" state
@@ -474,21 +527,26 @@ function applyVisibility(immediate = false) {
       };
       if (delay) {
         cls.add(moving ? 'leaving' : 'off'); // a moving module fades out where it was
+        markHalves();
         inst.fadeTimer = setTimeout(enter, delay);
       } else enter();
     } else {
       inst.api.hide?.();
       cls.remove('entering');
-      if (!animate) cls.add('off');
-      else {
+      if (!animate) {
+        cls.add('off');
+        markHalves();
+      } else {
         cls.add('leaving');
         inst.fadeTimer = setTimeout(() => {
           cls.remove('leaving');
           if (!inst.visible) cls.add('off');
+          markHalves();
         }, FADE_OUT);
       }
     }
   }
+  if (!changes.length) return;
   clearTimeout(layoutTimer);
   if (delay) layoutTimer = setTimeout(layoutFill, delay);
   else layoutFill();
@@ -517,10 +575,19 @@ function hold(minutes) {
   showPage(pageIndex, true);
 }
 
+// A page shown once on request although it does not rotate right now (always the last one).
+let extraPage = null;
+
 function showPage(index, immediate = false) {
   clearTimeout(pageTimer);
   if (!pages.length) return;
   pageIndex = ((index % pages.length) + pages.length) % pages.length;
+  if (extraPage && pages[pageIndex].id !== extraPage.id) {
+    const target = pages[pageIndex].id;
+    pages = pages.filter((p) => p.id !== extraPage.id);
+    extraPage = null;
+    pageIndex = pages.findIndex((p) => p.id === target);
+  }
   const page = pages[pageIndex];
   applyVisibility(immediate);
   setAmbient((screenMode === 'day' || screenMode === 'dim') && !config.general.ecoMode ? page.ambient : 'off');
@@ -535,7 +602,9 @@ function showPage(index, immediate = false) {
 }
 
 // Page indicator: dots, a progress bar running until the next page, or both.
+let barTimer = null;
 function renderIndicator(seconds) {
+  clearInterval(barTimer);
   const style = config.general.indicatorStyle || 'dots';
   const dots = config.general.pageIndicator && pages.length > 1 && style !== 'bar';
   indicator.hidden = !dots;
@@ -547,7 +616,11 @@ function renderIndicator(seconds) {
   fill.style.transition = 'none';
   fill.style.transform = 'scaleX(0)';
   void fill.offsetWidth;
-  if (seconds) {
+  if (seconds && config.general.ecoMode) {
+    // power saving: a small step every 2 s instead of an animation over the whole page
+    const start = Date.now();
+    barTimer = setInterval(() => (fill.style.transform = `scaleX(${Math.min(1, (Date.now() - start) / (seconds * 1000)).toFixed(3)})`), 2000);
+  } else if (seconds) {
     fill.style.transition = `transform ${seconds}s linear`;
     fill.style.transform = 'scaleX(1)';
   } else fill.style.transform = 'scaleX(1)'; // not rotating: full bar
@@ -581,7 +654,14 @@ const paused = (inst) => screenMode === 'off' || (screenMode === 'clock' && inst
 
 function onPauseChange(before) {
   for (const inst of instances) {
-    if (!inst.visible) continue;
+    if (!inst.visible) {
+      // modules that decide about a page's visibility: their timer ended while the screen was off
+      if (inst.stale && watched(inst) && !paused(inst)) {
+        inst.stale = false;
+        loadData(inst);
+      }
+      continue;
+    }
     const was = before.includes(inst);
     if (paused(inst) && was) inst.api.hide?.();
     else if (!paused(inst) && !was) {
@@ -603,7 +683,14 @@ let reloadTimer = null;
 function scheduleReload() {
   clearTimeout(reloadTimer);
   const h = config.general.autoReloadHours;
-  if (h > 0) reloadTimer = setTimeout(() => location.reload(), h * 3600 * 1000);
+  if (h > 0) reloadTimer = setTimeout(reloadWhenUp, h * 3600 * 1000);
+}
+
+// Never reload into a browser error page while the server is down (update, restart).
+async function reloadWhenUp() {
+  const up = await fetch('/api/display', { cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+  if (up) location.reload();
+  else reloadTimer = setTimeout(reloadWhenUp, 60000);
 }
 
 async function init() {
@@ -720,7 +807,8 @@ function connectEvents() {
     if (i < 0) {
       const extra = config.pages.find((p) => p.id === page);
       if (!extra || !onDisplay(extra, display)) return; // page belongs to another mirror
-      pages = [...pages, extra];
+      pages = [...pages.filter((p) => p.id !== extraPage?.id), extra];
+      extraPage = extra;
       i = pages.length - 1;
     }
     showPage(i);

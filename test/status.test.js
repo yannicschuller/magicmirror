@@ -94,3 +94,31 @@ test('German strings', () => {
   ids.push('Running', 'Degraded', 'Down', 'Maintenance', 'Pending', 'Unknown');
   for (const id of ids) assert.ok(de[id], `missing German: ${id}`);
 });
+
+test('own JSON: another authorization header is another answer', async () => {
+  const f = mock.method(globalThis, 'fetch', async (u, o) => new Response(JSON.stringify([{ name: o.headers.Authorization, status: 'up' }])));
+  try {
+    const s = settings({ source: 'json', url: 'http://auth.test/s.json' });
+    const name = async (authHeader) => (await provider({ ...s, authHeader })).services[0].name;
+    assert.deepEqual([await name('Bearer A'), await name('Bearer B')], ['Bearer A', 'Bearer B']);
+  } finally {
+    f.mock.restore();
+  }
+});
+
+test('renderer: "all running" only when every service is up', async () => {
+  const { registerHooks } = await import('node:module');
+  // the browser's absolute paths ("/shared/…")
+  registerHooks({ resolve: (id, ctx, next) => next(id.startsWith('/shared/') ? new URL(`../public${id}`, import.meta.url).href : id, ctx) });
+  const { default: render } = await import('../public/mirror/modules/status.js');
+  const el = { innerHTML: '', closest: () => null };
+  const t = (id, p = {}) => id.replace(/\{(\w+)\}/g, (_, k) => p[k]);
+  const show = (...st) => {
+    render(el, { settings: { layout: 'summary' } }, { fmt: { t } }).update({ services: st.map((status, i) => ({ key: `${i}`, name: 'x', status })), incidents: [], problems: st.filter((x) => x === 'down').length, total: st.length });
+    return el.innerHTML;
+  };
+  assert.match(show('up', 'up'), /st-summary ok.*st-up.*All 2 services running/);
+  assert.match(show('up', 'unknown'), /st-unknown.*1 of 2 services running/);
+  assert.match(show('maintenance', 'up'), /st-maintenance.*1 of 2 services running/);
+  assert.match(show('down', 'unknown'), /st-summary bad.*st-down.*1 of 2 with problems/);
+});

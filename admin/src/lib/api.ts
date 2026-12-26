@@ -10,7 +10,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     throw new Error('Not signed in');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { conflict: data.conflict === true });
   return data as T;
 }
 

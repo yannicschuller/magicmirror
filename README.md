@@ -29,7 +29,7 @@
 - **Phone remote:** `/admin/#remote` switches pages, holds the rotation and turns the screen on/off.
 - **Several mirrors:** one server, several screens with their own pages (`/?display=flur`).
 - **Live preview, change diff and history:** see unsaved changes in the admin preview, review them field by field, and restore any of the last 20 saved states. Modules that are not set up yet (no calendar link, stop or key) show sample data in the preview, so you see how they will look.
-- **AI assistant (optional):** describe what the mirror should show – "a morning page with weather, my calendar and the next trams" – and Claude sets up pages, modules and display settings for you. You review and save the changes yourself. Needs your own Claude API key ([details](#ai-assistant)).
+- **AI assistant (optional):** describe what the mirror should show – "a morning page with weather, my calendar and the next trams" – and Claude sets up pages, modules and display settings for you. It makes proposals; you apply and save them yourself. Needs your own Claude API key ([details](#ai-assistant)).
 - **Health notices:** the admin panel tells you when a module keeps failing (expired token, unreachable feed …).
 
 ## Modules
@@ -85,7 +85,7 @@ Each module can be added several times (two departure boards, for example). Each
 
 - **Raspberry Pi OS Lite (64-bit)**, based on Debian 13 "trixie" or Debian 12 "bookworm". This is the recommended choice.
 - **Raspberry Pi OS Lite (32-bit)** also works. Every image is published for `arm/v7`, and the 32-bit OS leaves a little more free RAM on a Pi 3.
-- Use the **Lite** variant, without a desktop. The kiosk container draws Chromium directly on the HDMI output, so a desktop would only compete for the screen and for memory. If a desktop is installed, the installer offers to switch to console boot.
+- Use the **Lite** variant, without a desktop. The kiosk container draws the browser directly on the HDMI output, so a desktop would only compete for the screen and for memory. If a desktop is installed, the installer offers to switch to console boot.
 - Any other Debian or Ubuntu machine (amd64/arm64) works as a server. The mirror is then opened in any browser.
 
 Flash the card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In *OS customisation*, set the hostname (e.g. `mirror`), user, Wi-Fi and time zone, and **enable SSH**.
@@ -107,7 +107,7 @@ The installer:
 5. prepares the Pi for the kiosk: KMS graphics driver, no screen blanking, quiet boot, and console boot instead of a desktop,
 6. pulls the images and starts everything. Containers restart automatically after every reboot.
 
-Then open `http://mirror.local:8080/admin` and sign in. Running the installer again updates the installation and lets you change the answers.
+Then open `http://mirror.local:8080/admin` and sign in. Running the installer again updates the installation and lets you change the answers; other settings in `.env` are kept, and services you switch off are removed.
 
 <details>
 <summary>Manual installation with Docker Compose</summary>
@@ -130,7 +130,7 @@ Open `/login` and create the admin account with the setup code from the log. Alt
 
 ## Raspberry Pi 3 – what to expect
 
-All of it runs on a Pi 3. The server needs about 60 MB of RAM; the default kiosk browser (WPE WebKit) is much lighter than Chromium. Everything is your choice – the admin panel shows the detected device, free RAM, CPU load, temperature and disk under *Import / Export → System*, with hints (never enforced). Worth trying on a Pi 3:
+All of it runs on a Pi 3. The server needs about 60 MB of RAM; the default kiosk browser (WPE WebKit) is much lighter than Chromium. Everything is your choice – the admin panel shows the detected device, free RAM, CPU load, temperature and disk under *General → System*, with hints (never enforced). Worth trying on a Pi 3:
 
 - Camera module in **snapshot** mode instead of live video (or live with a low-resolution sub-stream).
 - Aircraft map refresh of **5 s or more**, and not too many heavy modules (maps, cameras) on one page.
@@ -153,7 +153,7 @@ Each module has an **Export** button in its editor, each page one in the page li
 
 The **Assistant** button in the admin header opens a chat. Describe pages in your own words and the assistant creates or changes pages and modules, and can adjust the name, location, language, appearance (font size, colours), page rotation and night mode. It looks up places and transit stops itself.
 
-- **Nothing goes live on its own:** the changes land in the admin as unsaved changes – check them in the preview or the change list and save, or undo the assistant's changes with one click.
+- **Nothing goes live on its own:** the assistant answers with a proposal that lists every change. Nothing happens until you press *Apply*; the changes then are unsaved changes in the admin – check them in the preview, save, or undo them with one click.
 - **Your API key, your costs:** enter a Claude API key under *General → AI assistant* (create one at [platform.claude.com](https://platform.claude.com)) and pick the model – Claude Opus 5.5 (default), Sonnet 5.5 or Haiku 5.5 (cheaper). Each answer shows roughly what it cost.
 - **Privacy:** the assistant sees your pages and modules, but never passwords, tokens or private URLs (iCal links, Home Assistant address, cameras …) – it cannot set them either and tells you which ones to fill in. It cannot change system, backup, sensor or notification settings.
 
@@ -168,9 +168,9 @@ The connection is taken from the Home Assistant module, or set separately. Witho
 
 ## Backups
 
-Under *General → Backup* the mirror backs up its data directory every night (configuration, history, accounts, module data) as `data/backups/magicmirror-<date>.tar.gz` and keeps the last ones (default 7). *Import / Export → Backups* lists them – **back up now**, **download**, or **restore** a configuration (the current state stays in the history). Optional extra copies:
+With *General → Backup → Back up automatically every night* (off by default) the mirror backs up its data directory every night (configuration, history, accounts, module data) as `data/backups/magicmirror-<date>.tar.gz` and keeps the last ones (default 7). *Import / Export → Backups* lists them – **back up now**, **download**, or **restore** a configuration (the current state stays in the history). Optional extra copies:
 
-- **USB stick** on the Pi – a stick named `MMBACKUP`, otherwise the first USB stick; folder `magicmirror-backups`.
+- **USB stick** on the Pi – a stick named `MMBACKUP`, otherwise the first USB stick (never the USB disk the Pi runs from); folder `magicmirror-backups`.
 - **Network share (SMB / NAS)** – e.g. `//nas.local/backup/magicmirror` with user name and password.
 - **WebDAV / Nextcloud** – folder URL (Nextcloud: `https://<cloud>/remote.php/dav/files/<user>/Backups/magicmirror`) with an app password.
 
@@ -281,7 +281,7 @@ It also runs once **after every start of the Raspberry Pi** (about 90 seconds af
 
 Open mirrors notice the new version and reload themselves.
 
-**Going back:** before every update the updater keeps the images in use (tag `mm-rollback`) and notes the commit. If an update breaks something, *Import / Export → Updates → Previous version → Go back to it* (or `docker compose exec updater mm-update --rollback`) returns to it. Automatic updates then pause until the next manual update, so the broken version does not come straight back. One previous set of images stays on disk for this. To run an update immediately:
+**Going back:** before every update the updater keeps the images in use (tag `mm-rollback`) and notes the commit. If an update breaks something, *Import / Export → Updates → Previous version → Go back to it* (or `docker compose exec updater mm-update --rollback`) returns to it. If the containers of a new version do not start at all, the updater goes back by itself and reports the update as failed. After a manual return, automatic updates pause until the next manual update, so the broken version does not come straight back. One previous set of images stays on disk for this. To run an update immediately:
 
 ```bash
 docker compose exec updater mm-update --now

@@ -47,8 +47,21 @@ export async function createArchive(general, now = new Date()) {
   let name = `magicmirror-${stamp(now, general.timezone || 'Europe/Berlin')}.tar.gz`;
   for (let i = 2; await fs.stat(path.join(BACKUP_DIR, name)).catch(() => null); i++) name = name.replace(/(-\d+)?\.tar\.gz$/, `-${i}.tar.gz`);
   const file = path.join(BACKUP_DIR, name);
-  await run('tar', ['-czf', `${file}.tmp`, '-C', DATA_DIR, '--exclude=./backups', '--exclude=./aircraft-db*', '--exclude=*.tmp', '.'], { timeout: 120000 });
-  await fs.rename(`${file}.tmp`, file);
+  const tmp = `${file}.tmp`;
+  try {
+    // the updater's own notes (.updater-*) belong to this device, not to a restored one
+    await run('tar', ['-czf', tmp, '-C', DATA_DIR, '--exclude=./backups', '--exclude=./aircraft-db*', '--exclude=./.updater-*', '--exclude=*.tmp', '.'], { timeout: 120000 })
+      // 1 = a file changed while it was read (the server keeps working) – fine as long as the
+      // archive is complete and holds the configuration
+      .catch(async (err) => {
+        if (err.code !== 1) throw err;
+        await run('tar', ['-xzOf', tmp, './config.json'], { maxBuffer: 20 * 1024 * 1024, timeout: 120000 });
+      });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true });
+    throw err;
+  }
   return { name, file };
 }
 

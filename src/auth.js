@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
-import { auth } from 'express-openid-connect';
+import { createRequire } from 'node:module';
 import { DATA_DIR } from './config.js';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
@@ -197,7 +197,7 @@ export function setupAuth(app) {
     const baseURL = env('BASE_URL', `http://localhost:${env('PORT', '8080')}`);
     const clientSecret = env('OIDC_CLIENT_SECRET');
     app.use(
-      auth({
+      createRequire(import.meta.url)('express-openid-connect').auth({ // loaded only when single sign-on is set up
         issuerBaseURL: env('OIDC_ISSUER_URL'),
         baseURL,
         clientID: env('OIDC_CLIENT_ID'),

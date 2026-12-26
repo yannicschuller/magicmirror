@@ -9,7 +9,7 @@ const { rememberData, lastGood, flushLastGood, _resetLastGood, MAX_AGE_MS } = aw
 
 test('last good data: per settings key, survives a restart, expires', () => {
   const now = Date.now();
-  rememberData('m1', 'k1', { temp: 12 }, now);
+  rememberData('m1', 'k1', { temp: 12 }, undefined, now);
   assert.deepEqual(lastGood('m1', 'k1', now).data, { temp: 12 });
   assert.equal(lastGood('m1', 'other-settings', now), null, 'settings changed → no fallback');
   assert.equal(lastGood('m2', 'k1', now), null);

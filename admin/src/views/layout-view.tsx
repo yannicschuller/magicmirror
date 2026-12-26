@@ -18,7 +18,7 @@ import { IconButton } from '@/components/icon-button';
 import { PageOptions } from '@/components/page-options';
 import { api, clone, errorMessage } from '@/lib/api';
 import { REGIONS, uid, type Module, type Page } from '@/lib/shared';
-import { moduleName, onPage, pagesSummary, placement, setLayout, setPlacement, typeLabel } from '@/lib/helpers';
+import { copyPlacements, moduleName, onPage, pagesSummary, placement, setLayout, setPlacement, typeLabel } from '@/lib/helpers';
 import { useStore } from '@/lib/store';
 
 // Same arrangement as the mirror's screen grid.
@@ -89,6 +89,7 @@ function PageRow({ p, i, active }: { p: Page; i: number; active: boolean }) {
     const copy: Page = { ...clone(p), id: uid('p'), name: mt('{name} (copy)', { name: p.name }) };
     cfg.pages.splice(cfg.pages.indexOf(p) + 1, 0, copy);
     const mods = cfg.modules.filter((m) => !m.pages.includes('*') && m.pages.includes(p.id));
+    copyPlacements(cfg.modules, p.id, copy.id);
     for (const m of mods) m.pages.push(copy.id);
     setPage(copy.id);
     touch();
@@ -372,7 +373,8 @@ function ModuleChip({ m, page, outside = false }: { m: Module; page: Page; outsi
         setView('modules');
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') {
+        // not for Enter on one of the small buttons inside
+        if (e.key === 'Enter' && e.target === e.currentTarget) {
           setModule(m.id);
           setView('modules');
         }

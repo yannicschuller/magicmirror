@@ -45,5 +45,6 @@ export default {
   "Uptime Kuma: the address of your Kuma. Own JSON: the URL of the file. Statuspage.io: the address of the status page, e.g. https://www.githubstatus.com.": "Uptime Kuma: die Adresse deines Kuma. Eigenes JSON: die URL der Datei. Statuspage.io: die Adresse der Statusseite, z. B. https://www.githubstatus.com.",
   "Uptime Kuma: the last checks. Own JSON: one bar per day (from \"days\"). Statuspage.io has no history.": "Uptime Kuma: die letzten Prüfungen. Eigenes JSON: ein Balken pro Tag (aus „days“). Statuspage.io hat keinen Verlauf.",
   "While everything runs, only one line \"All services running\" is shown.": "Solange alles läuft, steht nur eine Zeile „Alle Dienste laufen“ da.",
+  "{up} of {n} services running": "{up} von {n} Diensten laufen",
   "{p} of {n} with problems": "{p} von {n} mit Problemen",
 };

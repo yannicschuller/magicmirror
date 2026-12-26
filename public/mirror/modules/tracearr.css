@@ -22,12 +22,13 @@
 .mod-tracearr .ta-prog { display: flex; align-items: center; gap: .6em; margin-top: .35em; }
 .mod-tracearr .ta-bar { flex: 1 1 auto; height: .22em; border-radius: 1em; background: rgba(255, 255, 255, .15); overflow: hidden; }
 /* scaleX instead of width: moving the bar costs no layout, only the graphics chip */
-.mod-tracearr .ta-bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; transition: transform 1s linear; }
+/* moves a pixel or two per second: a transition would only keep the graphics chip drawing
+   60 pictures a second for as long as something plays */
+.mod-tracearr .ta-bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; }
 .mod-tracearr .ta-time { flex: none; font-variant-numeric: tabular-nums; }
 .mod-tracearr .ta-more { margin-top: .5em; }
 .mod-tracearr .ta-stats { margin-top: .7em; }
 .mod-tracearr .ta-idle .ta-stats { margin-top: .3em; }
-body.eco .mod-tracearr .ta-bar i { transition: none; }
 
 /* right and centre areas: the list is one block following the area's alignment */
 .region[data-region$='right'] .mod-tracearr .ta,

@@ -176,6 +176,10 @@ test('sorting', () => {
   assert.deepEqual(sortItems(items, 'due').map((i) => i.title), ['early', 'timed', 'day', 'none']);
   assert.deepEqual(sortItems(items, 'priority').map((i) => i.title), ['none', 'timed', 'early', 'day']);
   assert.deepEqual(sortItems(items, 'source').map((i) => i.title), ['none', 'day', 'timed', 'early']);
+  // the day counts in the mirror's zone: 23:30 UTC on the 26th is already the 27th in Berlin
+  const midnight = [{ title: 'night 27', due: '2026-12-26T23:30:00.000Z', allDay: false, priority: 0 }, { title: 'day 26', due: '2026-12-26', allDay: true, priority: 0 }];
+  assert.deepEqual(sortItems(midnight, 'due', TZ).map((i) => i.title), ['day 26', 'night 27']);
+  assert.equal('key' in sortItems(midnight, 'due', TZ)[0], false);
 });
 
 test('todoist: paginated task list with bearer token', async () => {
@@ -336,4 +340,50 @@ test('arrangeOverdue: first, last or hidden', async () => {
   assert.deepEqual(t('first'), ['old', 'today', 'none']);
   assert.deepEqual(t('last'), ['today', 'none', 'old']);
   assert.deepEqual(t('hide'), ['today', 'none']);
+});
+
+test('completeVtodo: a repeating task moves on to its next occurrence', () => {
+  const now = new Date('2026-12-26T10:00:00Z');
+  const vtodo = (...l) => ['BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:r', 'SUMMARY:Bins', ...l, 'END:VTODO', 'END:VCALENDAR'].join('\r\n');
+  const next = (...l) => completeVtodo(vtodo(...l), now);
+  const weekly = next('DUE;VALUE=DATE:20261228', 'RRULE:FREQ=WEEKLY;BYDAY=MO', 'PERCENT-COMPLETE:50', 'STATUS:IN-PROCESS');
+  assert.match(weekly, /DUE;VALUE=DATE:20270104\r\n/);
+  assert.match(weekly, /RRULE:FREQ=WEEKLY;BYDAY=MO\r\n/);
+  assert.match(weekly, /STATUS:NEEDS-ACTION/);
+  assert.doesNotMatch(weekly, /COMPLETED|PERCENT|IN-PROCESS/);
+  // wall clock time stays, also over the DST change; DTSTART and DUE keep their distance
+  const dst = next('DTSTART;TZID=Europe/Berlin:20270327T090000', 'DUE;TZID=Europe/Berlin:20270328T180000', 'RRULE:FREQ=DAILY;INTERVAL=2');
+  assert.match(dst, /DTSTART;TZID=Europe\/Berlin:20270329T090000\r\nDUE;TZID=Europe\/Berlin:20270330T180000/);
+  assert.match(next('DUE;VALUE=DATE:20270131', 'RRULE:FREQ=MONTHLY'), /DUE;VALUE=DATE:20270331/, 'no 31 February');
+  assert.match(next('DUE;VALUE=DATE:20280229', 'RRULE:FREQ=YEARLY'), /DUE;VALUE=DATE:20320229/);
+  assert.match(next('DUE:20261231T080000Z', 'RRULE:FREQ=MONTHLY;COUNT=3'), /DUE:20270131T080000Z\r\nRRULE:FREQ=MONTHLY;COUNT=2/);
+  // the last one completes the task
+  assert.match(next('DUE;VALUE=DATE:20261228', 'RRULE:FREQ=WEEKLY;COUNT=1'), /STATUS:COMPLETED/);
+  assert.match(next('DUE;VALUE=DATE:20261228', 'RRULE:FREQ=WEEKLY;UNTIL=20270103'), /STATUS:COMPLETED/);
+  assert.match(next('DUE;VALUE=DATE:20261228', 'RRULE:FREQ=WEEKLY;UNTIL=20270104'), /DUE;VALUE=DATE:20270104/);
+  assert.match(next('DUE;TZID=Europe/Berlin:20261228T090000', 'RRULE:FREQ=DAILY;UNTIL=20261229T080000Z'), /20261229T090000/, 'UNTIL is included');
+  assert.match(next('DUE;TZID=Europe/Berlin:20261228T090000', 'RRULE:FREQ=DAILY;UNTIL=20261229T075959Z'), /STATUS:COMPLETED/);
+  // anything more complicated is refused instead of ending the series
+  for (const l of [['DUE;VALUE=DATE:20261228', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TH'], ['DUE;VALUE=DATE:20261228', 'RRULE:FREQ=MONTHLY;BYDAY=-1MO'], ['RRULE:FREQ=DAILY'], ['DUE;VALUE=DATE:20261228', 'RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20261229']]) {
+    assert.throws(() => next(...l), /Repeating task/);
+  }
+});
+
+test('caldav: 403 for the strict filter is not a wrong password', async () => {
+  const realFetch = globalThis.fetch;
+  const bodies = [];
+  let second = 200;
+  globalThis.fetch = async (u, o) => {
+    bodies.push(o.body.includes('is-not-defined'));
+    return new Response('<x/>', { status: bodies.at(-1) ? 403 : second });
+  };
+  try {
+    const s = settings({ source: 'caldav', caldavUrl: 'http://dav.test/t/' });
+    assert.deepEqual(await caldavTasks(s, TZ), []);
+    assert.deepEqual(bodies, [true, false]);
+    second = 403;
+    await assert.rejects(caldavTasks(s, TZ), /login failed/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

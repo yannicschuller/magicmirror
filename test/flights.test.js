@@ -158,3 +158,17 @@ test('aircraft type names from the bundled table and tar1090 database lines', as
   assert.deepEqual(parseDbLine('A1B2C3;N12345;C172;00;CESSNA 172 Skyhawk;1978;JOHN DOE;'), { hex: 'a1b2c3', desc: 'CESSNA 172 Skyhawk', year: 1978 });
   assert.equal(parseDbLine('06A062;A7-BAC;B77W;00;BOEING 777-300ER;;;').year, null);
 });
+
+test('online source: at most one request in 3 minutes, also while it answers with errors', async () => {
+  const realFetch = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = async () => { n++; return new Response('{}', { status: 429 }); };
+  try {
+    const s = Object.fromEntries(MODULE_TYPES.flights.fields.map((f) => [f.key, f.default]));
+    const cfg = { general: { location: { lat: 1, lon: 1 } } };
+    for (let i = 0; i < 5; i++) await assert.rejects(flights({ ...s, source: 'adsblol', location: null }, cfg, { id: 'err' }));
+    assert.equal(n, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

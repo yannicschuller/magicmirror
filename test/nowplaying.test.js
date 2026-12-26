@@ -78,3 +78,9 @@ test('coverId ignores the rotating Home Assistant token', async () => {
   assert.equal(coverId('/x?token=abc'), '/x');
   assert.equal(coverId('https://i.scdn.co/image/1'), 'https://i.scdn.co/image/1');
 });
+
+test('Spotify: progress counts from now, not from the last play/pause', () => {
+  const it = fromSpotify({ is_playing: true, progress_ms: 30000, timestamp: Date.now() - 30000, item: { name: 'T', duration_ms: 180000 } });
+  assert.equal(it.position, 30);
+  assert.ok(Date.now() - Date.parse(it.positionAt) < 1000);
+});

@@ -39,9 +39,8 @@ export function flushLastGood() {
   }
 }
 
-export function rememberData(id, key, data, now = Date.now()) {
-  const sig = JSON.stringify(data ?? null);
-  if (sig.length > MAX_BYTES) return;
+export function rememberData(id, key, data, size = JSON.stringify(data ?? null).length, now = Date.now()) {
+  if (size > MAX_BYTES) return;
   const map = load();
   map.set(id, { at: now, key, data });
   dirty = true; // written at most every 15 minutes (and on shutdown)

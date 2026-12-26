@@ -9,6 +9,15 @@ import { wordClock, GRIDS, litCells } from './word-clock.js';
 import { rainSummary, WET_MM } from '/shared/nowcast.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Sets innerHTML only when it differs from the last time – the minute ticks of most modules
+// change nothing, and rebuilding the same content costs a layout and a repaint every time.
+const htmlOf = new WeakMap();
+export function setHtml(el, html) {
+  if (htmlOf.get(el) === html && el.firstChild) return false;
+  htmlOf.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
 // Set by makeFmt() – the mirror renders one configuration at a time.
 let t = (s) => s;
 let decimalComma = false;
@@ -191,7 +200,7 @@ const weather = (el, mod, ctx) => {
   const imperial = s.units === 'imperial';
   const speed = imperial ? 'mph' : 'km/h';
   const extras = new Set(s.extras || ['uv', 'windDirection']);
-  const anim = s.animation || 'subtle';
+  const anim = ctx.general.ecoMode ? 'off' : s.animation || 'subtle'; // power saving: still icons
   const compact = s.layout === 'compact';
   const wi = weatherIcons;
   const bigIcon = (info) => (anim !== 'off' ? animatedIcon(info.key) : info.icon);
@@ -378,14 +387,14 @@ const waste = (el, mod, ctx) => {
     const d = last;
     if (!d) return;
     if (!d.days.length) {
-      el.innerHTML = `<div class="dim">${s.sources.length || s.manual.length ? t('No collection coming up') : t('No waste calendar set up')}</div>${d.errors.map((x) => `<div class="err small">${esc(x)}</div>`).join('')}`;
+      setHtml(el, `<div class="dim">${d.configured || s.sources.length || s.manual.length ? t('No collection coming up') : t('No waste calendar set up')}</div>${d.errors.map((x) => `<div class="err small">${esc(x)}</div>`).join('')}`);
       return;
     }
     const now = new Date();
     const today = ctx.fmt.dayKey(now);
     const hour = ctx.fmt.hourOf(now);
     const layout = s.layout || 'list';
-    el.innerHTML = `<div class="waste layout-${esc(layout)}">${d.days
+    setHtml(el, `<div class="waste layout-${esc(layout)}">${d.days
       .map((day) => {
         const diff = ctx.fmt.keyDiff(today, day.date);
         const remind = (diff === 1 && hour >= s.reminderHour) || (diff === 0 && hour < 10);
@@ -409,7 +418,7 @@ const waste = (el, mod, ctx) => {
           .map((i) => `<span class="waste-item">${bin(esc(i.color))}<span>${esc(i.name)}</span></span>`)
           .join('')}</div>${note ? `<div class="waste-note">${note}</div>` : ''}</div>`;
       })
-      .join('')}${d.errors.map((x) => `<div class="err small">${esc(x)}</div>`).join('')}</div>`;
+      .join('')}${d.errors.map((x) => `<div class="err small">${esc(x)}</div>`).join('')}</div>`);
   };
   return { update(d) { last = d; render(); }, tick: render, tickEvery: 60000 };
 };
@@ -421,7 +430,7 @@ const transit = (el, mod, ctx) => {
     const d = last;
     if (!d) return;
     if (d.needsSetup) {
-      el.innerHTML = `<div class="dim">${t('Please choose a stop in the admin panel.')}</div>`;
+      setHtml(el, `<div class="dim">${t('Please choose a stop in the admin panel.')}</div>`);
       return;
     }
     const now = Date.now();
@@ -457,7 +466,7 @@ const transit = (el, mod, ctx) => {
     const notes = s.showDisruptions !== false && d.disruptions?.length
       ? `<div class="tr-infos">${d.disruptions.map((i) => `<div class="tr-info${i.priority === 'high' ? ' high' : ''}"><span class="tr-info-ico">${icons.warning}</span><div><div class="tr-info-title">${i.lines.map((l) => `<span class="line cat-${esc(l.category)}">${esc(l.line)}</span>`).join('')} ${esc(i.title || i.text)}</div>${s.disruptionDetails && i.text && i.title ? `<div class="tr-info-text dim">${esc(i.text)}</div>` : ''}</div></div>`).join('')}</div>`
       : '';
-    el.innerHTML = `<div class="transit go-style-${go || 'none'}">${d.stop ? `<div class="dim small tr-stop">${esc(d.stop)}</div>` : ''}${banner}${rows.length ? `<table>${rows.join('')}</table>` : `<div class="dim">${t('No departures')}</div>`}${notes}</div>`;
+    setHtml(el, `<div class="transit go-style-${go || 'none'}">${d.stop ? `<div class="dim small tr-stop">${esc(d.stop)}</div>` : ''}${banner}${rows.length ? `<table>${rows.join('')}</table>` : `<div class="dim">${t('No departures')}</div>`}${notes}</div>`);
   };
   return { update(d) { last = d; render(); }, tick: render, tickEvery: 15000 };
 };
@@ -480,6 +489,24 @@ const camera = (el, mod) => {
       next.src = `/go2rtc/frame/${encodeURIComponent(img.dataset.src)}?t=${Date.now()}`;
     });
   };
+  // The player keeps receiving and decoding video until it is taken out of the page: live
+  // streams run only while the module is shown.
+  const startLive = () => {
+    go2rtcLoaded ||= import('/go2rtc/video-stream.js').catch((err) => console.warn('go2rtc player', err));
+    go2rtcLoaded.then(() => {
+      if (!visible) return; // started by show()
+      el.querySelectorAll('.cam-live').forEach((box) => {
+        if (box.firstChild) return;
+        if (!customElements.get('video-stream')) return box.parentElement.classList.add('offline');
+        const v = document.createElement('video-stream');
+        v.mode = 'mse';
+        v.background = false;
+        box.append(v);
+        if (v.video) v.video.controls = false;
+        v.src = `/go2rtc/api/ws?src=${encodeURIComponent(box.dataset.src)}`;
+      });
+    });
+  };
   const build = () => {
     clearInterval(timer);
     if (!streams.length) {
@@ -493,18 +520,7 @@ const camera = (el, mod) => {
       refreshSnapshots();
       timer = setInterval(refreshSnapshots, s.refreshSeconds * 1000);
     } else {
-      go2rtcLoaded ||= import('/go2rtc/video-stream.js').catch((err) => console.warn('go2rtc player', err));
-      go2rtcLoaded.then(() => {
-        el.querySelectorAll('.cam-live').forEach((box) => {
-          if (!customElements.get('video-stream')) return box.parentElement.classList.add('offline');
-          const v = document.createElement('video-stream');
-          v.mode = 'mse';
-          v.background = false;
-          box.append(v);
-          if (v.video) v.video.controls = false;
-          v.src = `/go2rtc/api/ws?src=${encodeURIComponent(box.dataset.src)}`;
-        });
-      });
+      startLive();
     }
   };
   return {
@@ -514,9 +530,20 @@ const camera = (el, mod) => {
       streams = d.streams;
       build();
     },
-    show() { visible = true; refreshSnapshots(); },
-    hide() { visible = false; },
-    destroy() { clearInterval(timer); },
+    show() {
+      visible = true;
+      if (s.mode === 'snapshot') refreshSnapshots();
+      else if (streams.length) startLive();
+    },
+    hide() {
+      visible = false;
+      setTimeout(() => !visible && el.querySelectorAll('.cam-live').forEach((box) => box.replaceChildren()), 500); // after the fade-out
+    },
+    destroy() {
+      clearInterval(timer);
+      visible = false;
+      el.querySelectorAll('.cam-live').forEach((box) => box.replaceChildren());
+    },
   };
 };
 

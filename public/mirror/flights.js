@@ -166,8 +166,13 @@ export function flights(el, mod, ctx, region) {
     for (const a of shown) {
       seen.add(a.hex);
       const icon = marker(a, spot && a.hex === spot.hex);
-      if (markers.has(a.hex)) markers.get(a.hex).setLatLng([a.lat, a.lon]).setIcon(icon);
-      else markers.set(a.hex, L.marker([a.lat, a.lon], { icon, interactive: false, keyboard: false }).addTo(layer));
+      const m = markers.get(a.hex);
+      if (m) {
+        const at = m.getLatLng();
+        if (at.lat !== a.lat || at.lng !== a.lon) m.setLatLng([a.lat, a.lon]);
+        // a new icon replaces the marker's elements: only when it looks different
+        if (m.options.icon.options.html !== icon.options.html || m.options.icon.options.className !== icon.options.className) m.setIcon(icon);
+      } else markers.set(a.hex, L.marker([a.lat, a.lon], { icon, interactive: false, keyboard: false }).addTo(layer));
       if (spot && a.hex === spot.hex) markers.get(a.hex).setZIndexOffset(1000);
     }
     for (const [hex, m] of markers) {

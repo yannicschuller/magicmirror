@@ -173,7 +173,7 @@ export function speedDue(state, intervalHours, now = Date.now()) {
   if (!state) return true;
   if (state.error && now - state.attempt < RETRY_AFTER_FAIL) return false;
   if (!state.result) return now - (state.attempt || 0) >= RETRY_AFTER_FAIL;
-  return now - state.result.at >= intervalHours * 3600 * 1000;
+  return now - Date.parse(state.result.at) >= intervalHours * 3600 * 1000;
 }
 
 function runSpeedTest(key, sizeMb, upload, base) {

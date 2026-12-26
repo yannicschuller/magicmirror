@@ -70,7 +70,7 @@ proxy.on('proxyReqWs', (proxyReq) => proxyReq.removeHeader('origin'));
 proxy.on('error', (err, req, res) => {
   if (res && typeof res.writeHead === 'function' && !res.headersSent) {
     res.writeHead(502);
-    res.end('go2rtc nicht erreichbar');
+    res.end('go2rtc unreachable');
   } else if (res && typeof res.destroy === 'function') {
     res.destroy();
   }
@@ -85,7 +85,7 @@ export function mountGo2rtc(app, server, getConfig) {
         const upstream = await fetchRaw(`${GO2RTC_URL}/${file}`, { timeout: 5000 });
         res.type('application/javascript').set('Cache-Control', 'public, max-age=3600').send(await upstream.text());
       } catch (err) {
-        res.status(502).send(`// go2rtc nicht erreichbar: ${err.message}`);
+        res.status(502).send(`// go2rtc unreachable: ${err.message}`);
       }
     });
   }
@@ -95,7 +95,7 @@ export function mountGo2rtc(app, server, getConfig) {
     try {
       const upstream = await fetchRaw(`${GO2RTC_URL}/api/frame.jpeg?src=${encodeURIComponent(req.params.name)}`, { timeout: 15000 });
       const jpeg = Buffer.from(await upstream.arrayBuffer());
-      if (!jpeg.length) return res.status(502).send('Kein Bild von der Kamera');
+      if (!jpeg.length) return res.status(502).send('No picture from the camera');
       res.type('image/jpeg').set('Cache-Control', 'no-store').send(jpeg);
     } catch (err) {
       res.status(502).send(err.message);

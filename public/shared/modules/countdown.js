@@ -33,7 +33,7 @@ export default {
     { key: 'contactsUrl', label: 'Address book URL', type: 'text', default: '', secret: true, showIf: { contactsEnabled: true },
       placeholder: 'https://cloud.example.com/remote.php/dav/addressbooks/users/<user>/contacts/',
       help: 'The CardDAV address of one address book (Nextcloud: Contacts → Settings → copy link), or a link to a .vcf file.' },
-    { key: 'contactsUser', label: 'User name', type: 'text', default: '', showIf: { contactsEnabled: true } },
+    { key: 'contactsUser', label: 'User name', type: 'text', default: '', secret: true, showIf: { contactsEnabled: true } },
     { key: 'contactsPassword', label: 'Password / app password', type: 'text', default: '', secret: true, showIf: { contactsEnabled: true } },
     { key: 'contactsAge', label: 'Show the age ("turns 40")', type: 'bool', default: true, showIf: { contactsEnabled: true } },
     { key: 'contactsAnniversaries', label: 'Also wedding anniversaries', type: 'bool', default: false, showIf: { contactsEnabled: true } },

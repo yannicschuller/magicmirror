@@ -110,19 +110,23 @@ export function pushRouter(getConfig, onPush = () => {}) {
   // Shortcuts may send the reminders as a file upload (octet-stream).
   router.use(express.text({ type: () => true, limit: '256kb' }));
 
-  router.post('/tasks', async (req, res) => {
-    const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '') || req.query.token;
-    const mods = getConfig().modules.filter((m) => m.type === 'tasks' && m.settings.source === 'shortcuts' && tokenMatches(token, m.settings.pushToken));
-    if (!mods.length) return res.status(401).json({ ok: false, error: 'Invalid token' });
-    const items = parseReminders(req.body);
-    const data = { receivedAt: new Date().toISOString(), items };
-    await fs.mkdir(PUSH_DIR, { recursive: true });
-    for (const m of mods) {
-      memory.set(m.id, data);
-      await fs.writeFile(file(m.id), JSON.stringify(data));
-      onPush(m.id);
+  router.post('/tasks', async (req, res, next) => {
+    try {
+      const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '') || req.query.token;
+      const mods = getConfig().modules.filter((m) => m.type === 'tasks' && m.settings.source === 'shortcuts' && tokenMatches(token, m.settings.pushToken));
+      if (!mods.length) return res.status(401).json({ ok: false, error: 'Invalid token' });
+      const items = parseReminders(req.body);
+      const data = { receivedAt: new Date().toISOString(), items };
+      await fs.mkdir(PUSH_DIR, { recursive: true });
+      for (const m of mods) {
+        memory.set(m.id, data);
+        await fs.writeFile(file(m.id), JSON.stringify(data));
+        onPush(m.id);
+      }
+      res.json({ ok: true, received: items.length });
+    } catch (err) {
+      next(err);
     }
-    res.json({ ok: true, received: items.length });
   });
   return router;
 }

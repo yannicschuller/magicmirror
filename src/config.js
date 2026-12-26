@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { defaultConfig, normalizeConfig, DEFAULT_LOCALE } from '../public/shared/modules.js';
+import { defaultConfig, normalizeConfig, validTimezone, DEFAULT_LOCALE } from '../public/shared/modules.js';
 
 export const DATA_DIR = process.env.DATA_DIR || path.resolve('data');
 const FILE = path.join(DATA_DIR, 'config.json');
@@ -22,7 +22,10 @@ export async function loadConfig() {
       console.error(`[config] config.json unreadable (${err.message}), backup: ${backup}`);
     }
     current = null;
-    await saveConfig(defaultConfig(DEFAULT_LOCALE_ENV));
+    const fresh = defaultConfig(DEFAULT_LOCALE_ENV);
+    // the installer asks for the time zone (TZ in .env)
+    if (validTimezone(process.env.TZ)) fresh.general.timezone = process.env.TZ;
+    await saveConfig(fresh);
     console.log(`[config] created default configuration (${DEFAULT_LOCALE_ENV})`);
   }
   return current;
@@ -68,7 +71,16 @@ export async function readHistory(id) {
   }
 }
 
-export async function saveConfig(cfg) {
+// One save at a time: they share the temporary file, and each one's history entry is the state
+// the previous one wrote.
+let saving = Promise.resolve();
+export function saveConfig(cfg) {
+  const run = saving.then(() => writeConfig(cfg));
+  saving = run.catch(() => {});
+  return run;
+}
+
+async function writeConfig(cfg) {
   const next = normalizeConfig(cfg, DEFAULT_LOCALE_ENV);
   // keep the state being replaced (not the very first default config)
   await remember(current).catch((err) => console.warn(`[config] history: ${err.message}`));

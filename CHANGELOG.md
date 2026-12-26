@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Performance: live camera pictures are only received while their module is on screen (they kept decoding on other pages and with the screen off); unchanged module data is no longer transferred, parsed and drawn again; progress bars of now playing and Tracearr no longer animate all the time; cheaper style calculation; heavy server libraries (AI assistant, single sign-on, night sky) load only when used – about 20 MB less memory
+- Power-saving mode really switches off the weather icon animation and other endless animations
+- Fix: saving in the admin applied some changes on a running mirror only after a reload (order, width, height, new modules, maps moved to full screen); modules with "only show when …" on their own page stayed away after the screen had been off
+- Fix: the mirror shows "As of …" and the admin reports the problem also when a source is down and the server works with older data; errors of the rain radar and the aircraft map are visible
+- Fix: an invalid time zone no longer stops the mirror and the server; two open admins no longer overwrite each other silently; private calendar addresses never appear in error messages
+- Fix: updates that fail are reported as failed, and the previous version is started again; running the installer again keeps all settings in `.env`
+- Fix: rain forecast was 15 minutes late and missed rain with imperial units; night from sunset to sunrise in time zones far from UTC; internet speed test ran only once; GitHub builds of another branch; ticked-off reminders that come back; feeds that are not UTF-8; rate limits of aircraft and fuel sources
+- Many smaller fixes in the admin (duplicate page, page export, mirrors, setup wizard, undo of the assistant) and the modules
 - New module: rain radar – animated DWD radar map of the last hour and the next two hours (nowcast), when rain starts or stops at your location, optionally only shown when rain is coming; Germany and neighbouring regions, no API key
 - New module: Tracearr – who is watching what on Jellyfin, Plex or Emby right now (poster, viewer, device, direct play / transcode, progress) and today's plays
 - Layout tests: screenshot comparison with local reference images (`UPDATE_BASELINE=1`), diff images and an HTML report

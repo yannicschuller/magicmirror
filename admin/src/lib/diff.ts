@@ -1,6 +1,6 @@
 // Differences between the saved config and the working copy – for the "Unsaved changes" dialog.
 import { CONDITIONS as CONDITIONS_JS } from '../../../public/shared/conditions.js';
-import { GENERAL_FIELDS, MODULE_TYPES, REGIONS, type Field, type Translate, type Values } from '@/lib/shared';
+import { displayId, GENERAL_FIELDS, MODULE_TYPES, REGIONS, type Field, type Translate, type Values } from '@/lib/shared';
 
 const CONDITIONS = CONDITIONS_JS as Record<string, { label: string } | undefined>;
 const WEEKDAY_IDS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -93,6 +93,8 @@ export function configDiff(savedJson: string, cur: Values, t: Translate): DiffEn
     ['exclusive', 'Exclusive', (v) => (v ? t('On') : t('Off'))],
     ['skipEmpty', 'Skip when empty', (v) => (v !== false ? t('On') : t('Off'))],
     ['ambient', 'Weather animation in the background', (v) => t({ subtle: 'Subtle', full: 'Strong' }[v as string] || 'Off')],
+    ['displays', 'Show on these mirrors', (v, cfg) =>
+      (v || []).map((d: string) => (cfg.general?.displays || []).find((x: Values) => displayId(x) === d)?.name || d).join(', ') || t('All mirrors')],
     ['showWhen', 'Only show when a module has something to show', (v, cfg) => {
       const m = v && cfg.modules.find((x: Values) => x.id === v);
       return m ? modName(m) : v ? String(v) : t('Always');
@@ -105,7 +107,8 @@ export function configDiff(savedJson: string, cur: Values, t: Translate): DiffEn
       continue;
     }
     const changes = pageProps
-      .filter(([k]) => !same(before[k], p[k]))
+      // (older saved states have no mirror selection at all – the same as an empty one)
+      .filter(([k]) => !same(before[k], p[k]) && !(k === 'displays' && !before[k]?.length && !p[k]?.length))
       .map(([k, label, fmt]) => ({ label: t(label), from: fmt(before[k], saved), to: fmt(p[k], cur) }));
     if (changes.length) out.push({ section: 'page', title: p.name, kind: 'changed', changes });
   }

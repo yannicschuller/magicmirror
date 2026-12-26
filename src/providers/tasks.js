@@ -251,10 +251,15 @@ export async function caldavTasks(settings, timeZone) {
   try {
     res = await report(true);
   } catch (err) {
-    if (/HTTP 40[13]/.test(err.message)) throw fail('CalDAV login failed – check username and password');
-    // Some servers do not support is-not-defined/text-match filters.
-    if (/HTTP (400|403|415|422|500|501)/.test(err.message)) res = await report(false);
-    else throw err;
+    if (/HTTP 401/.test(err.message)) throw fail('CalDAV login failed – check username and password');
+    if (!/HTTP (400|403|415|422|500|501)/.test(err.message)) throw err;
+    // Some servers do not support is-not-defined filters (403 = CALDAV:supported-filter).
+    try {
+      res = await report(false);
+    } catch (err2) {
+      if (/HTTP 40[13]/.test(err2.message)) throw fail('CalDAV login failed – check username and password');
+      throw err2;
+    }
   }
   const xml = await res.text();
   const todos = extractCalendarData(xml).flatMap((ics) => parseVtodos(ics, timeZone));
@@ -265,18 +270,104 @@ export async function caldavTasks(settings, timeZone) {
 
 // ---- ticking off -----------------------------------------------------------------------------
 
-// CalDAV: find the resource with this UID and save it with STATUS:COMPLETED.
+const REPEATS = 'Repeating task – please tick it off in your to-do app';
+const UNIT = { DAILY: [0, 1], WEEKLY: [0, 7], MONTHLY: [1, 0], YEARLY: [12, 0] }; // [months, days]
+const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const icsLines = (ics) => ics.replace(/\r\n|\r/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+
+// A repeating VTODO (properties: [{ i, name, params, value }]) → what ticking off changes:
+// { lines: Map(index → new line) } moved on to the next occurrence, { lines: null } when this
+// was the last one. Only plain daily/weekly/monthly/yearly rules; anything else throws.
+function nextOccurrence(props) {
+  const all = (n) => props.filter((p) => p.name === n);
+  const refuse = () => { throw fail(REPEATS); };
+  if (all('RRULE').length !== 1 || ['RDATE', 'EXDATE', 'EXRULE', 'RECURRENCE-ID'].some((n) => all(n).length)) refuse();
+  const [rule] = all('RRULE');
+  const r = Object.fromEntries(rule.value.trim().toUpperCase().split(';').filter(Boolean).map((x) => x.split('=')));
+  const dates = [...all('DTSTART'), ...all('DUE')].map((p) => ({ ...p, m: p.value.trim().match(/^(\d{4})(\d{2})(\d{2})(T\d{6}Z?)?$/) }));
+  if (!dates.length || dates.some((d) => !d.m) || !UNIT[r.FREQ]) refuse();
+  const [y, mo, d] = dates[0].m.slice(1, 4).map(Number);
+  const first = Date.UTC(y, mo - 1, d);
+  // BYDAY & co. are fine when they only repeat what the date says anyway
+  const implied = {
+    BYDAY: r.FREQ === 'WEEKLY' && WEEKDAYS[new Date(first).getUTCDay()],
+    BYMONTHDAY: (r.FREQ === 'MONTHLY' || (r.FREQ === 'YEARLY' && r.BYMONTH)) && String(d),
+    BYMONTH: r.FREQ === 'YEARLY' && String(mo),
+  };
+  for (const [k, v] of Object.entries(r)) if (!['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'WKST'].includes(k) && implied[k] !== v) refuse();
+  const step = Number(r.INTERVAL ?? 1);
+  const count = r.COUNT === undefined ? null : Number(r.COUNT);
+  if (!(step >= 1) || (count !== null && !(count >= 1))) refuse();
+  if (count === 1) return { lines: null };
+
+  const [months, days] = UNIT[r.FREQ];
+  let next = null;
+  // months without this day (31st, 29 February) are skipped
+  for (let k = 1; k <= 48 && next === null; k++) {
+    const x = new Date(Date.UTC(y, mo - 1 + months * step * k, d + days * step * k));
+    if (!months || x.getUTCDate() === d) next = x.getTime();
+  }
+  if (next === null) refuse();
+  const lines = new Map();
+  for (const p of dates) {
+    // whole days: the time of day (and its time zone) stays as it is
+    const at = new Date(Date.UTC(+p.m[1], +p.m[2] - 1, +p.m[3]) + next - first).toISOString().slice(0, 10).replaceAll('-', '');
+    lines.set(p.i, `${p.name}${p.params}:${at}${p.m[4] || ''}`);
+  }
+  if (r.UNTIL) {
+    const u = r.UNTIL.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
+    if (!u) refuse();
+    const time = dates[0].m[4];
+    const n = new Date(next).toISOString().slice(0, 10).replaceAll('-', '');
+    let over = n > r.UNTIL.slice(0, 8);
+    if (u[4] && time) {
+      const tzid = dates[0].params.match(/TZID=("?)([^;:"]+)\1/i)?.[2];
+      const start = time.endsWith('Z') || !tzid || !u[7]
+        ? `${n}${time}`.replace('Z', '')
+        : zonedToIso(+n.slice(0, 4), +n.slice(4, 6), +n.slice(6, 8), +time.slice(1, 3), +time.slice(3, 5), +time.slice(5, 7), tzid).replace(/[-:]|\.\d+Z$/g, '');
+      over = start > r.UNTIL.replace('Z', '');
+    }
+    if (over) return { lines: null };
+  }
+  if (count !== null) lines.set(rule.i, `RRULE${rule.params}:${rule.value.trim().replace(/COUNT=\d+/i, `COUNT=${count - 1}`)}`);
+  return { lines };
+}
+
+// CalDAV: the resource as it is saved after ticking off – STATUS:COMPLETED, or for a repeating
+// task its next occurrence (completing the VTODO would end the whole series).
 export function completeVtodo(ics, now = new Date()) {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const lines = ics.replace(/\r\n|\r/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+  const lines = icsLines(ics);
+  const move = new Map(); // index of BEGIN:VTODO → { lines } of a repeating task
+  let begin = -1;
+  let nested = 0;
+  let props = [];
+  let count = 0;
+  lines.forEach((line, i) => {
+    if (/^BEGIN:VTODO$/i.test(line)) { begin = i; nested = 0; props = []; count++; return; }
+    if (begin < 0) return;
+    if (/^END:VTODO$/i.test(line)) {
+      if (props.some((p) => ['RRULE', 'RDATE', 'RECURRENCE-ID'].includes(p.name))) move.set(begin, nextOccurrence(props));
+      begin = -1;
+    } else if (/^BEGIN:/i.test(line)) nested++;
+    else if (/^END:/i.test(line)) nested--;
+    else if (!nested) {
+      const m = line.match(/^([A-Za-z-]+)((?:;(?:"[^"]*"|[^:"])*)?):(.*)$/);
+      if (m) props.push({ i, name: m[1].toUpperCase(), params: m[2], value: m[3] });
+    }
+  });
+  if (move.size && count > 1) throw fail(REPEATS); // changed single occurrences
+  const next = [...move.values()][0]?.lines || null;
   const out = [];
   let inTodo = false;
   let depth = 0;
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (/^BEGIN:VTODO$/i.test(line)) { inTodo = true; depth = 0; out.push(line); continue; }
+    if (next?.has(i)) { out.push(next.get(i)); continue; }
     if (inTodo && /^BEGIN:/i.test(line)) depth++;
     if (inTodo && /^END:VTODO$/i.test(line)) {
-      out.push('STATUS:COMPLETED', `COMPLETED:${stamp}`, 'PERCENT-COMPLETE:100', `LAST-MODIFIED:${stamp}`);
+      if (next) out.push('STATUS:NEEDS-ACTION', `LAST-MODIFIED:${stamp}`);
+      else out.push('STATUS:COMPLETED', `COMPLETED:${stamp}`, 'PERCENT-COMPLETE:100', `LAST-MODIFIED:${stamp}`);
       inTodo = false;
       out.push(line);
       continue;
@@ -306,7 +397,9 @@ async function caldavComplete(settings, uid) {
 }
 
 // Apple Reminders (pushed by a Shortcut) cannot be changed from here: the task is hidden
-// until the next push no longer contains it (or 7 days have passed).
+// until a push no longer contains it (or 7 days have passed). A repeating reminder comes back
+// with its next due date and is a new task.
+const doneKey = (i) => `${i.title}|${i.due || ''}`;
 const DONE_FILE = (id) => path.join(DATA_DIR, 'push', `tasks-done-${id.replace(/[^\w-]/g, '_')}.json`);
 async function readDone(id) {
   try {
@@ -314,6 +407,18 @@ async function readDone(id) {
   } catch {
     return {};
   }
+}
+
+// One change after the other, so two at the same time do not undo each other.
+let doneQueue = Promise.resolve();
+function changeDone(id, change) {
+  const run = doneQueue.then(async () => {
+    const next = change(await readDone(id));
+    await fs.mkdir(path.dirname(DONE_FILE(id)), { recursive: true });
+    await fs.writeFile(DONE_FILE(id), JSON.stringify(next));
+  });
+  doneQueue = run.catch(() => {});
+  return run;
 }
 
 export async function completeTask(settings, mod, ref, { todoistBase = TODOIST } = {}) {
@@ -332,10 +437,7 @@ export async function completeTask(settings, mod, ref, { todoistBase = TODOIST }
   } else if (kind === 'cd' && settings.source === 'caldav') {
     await caldavComplete(settings, id);
   } else if (kind === 'sc' && settings.source === 'shortcuts') {
-    const done = await readDone(mod.id);
-    done[id] = Date.now();
-    await fs.mkdir(path.dirname(DONE_FILE(mod.id)), { recursive: true });
-    await fs.writeFile(DONE_FILE(mod.id), JSON.stringify(done));
+    await changeDone(mod.id, (done) => ({ ...done, [id]: Date.now() }));
   } else throw new Error('Unknown task');
   uncache('tasks:');
 }
@@ -343,16 +445,18 @@ export async function completeTask(settings, mod, ref, { todoistBase = TODOIST }
 // ---- provider ------------------------------------------------------------------------------
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const dueKey = (i) => (i.due ? (i.allDay ? `${i.due}T99` : i.due) : '~'); // all-day after timed tasks of the same day
 
-export function sortItems(items, mode) {
-  const list = items.map((i, idx) => ({ ...i, idx }));
+export function sortItems(items, mode, timeZone) {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  // by the day in the mirror's time zone; all-day after timed tasks of the same day
+  const dueKey = (i) => (!i.due ? '~' : i.allDay ? `${i.due}T99` : `${day.format(new Date(i.due))}T${i.due}`);
+  const list = items.map((i, idx) => ({ ...i, idx, key: dueKey(i) }));
   if (mode === 'due') {
-    list.sort((a, b) => cmp(dueKey(a), dueKey(b)) || b.priority - a.priority || a.idx - b.idx);
+    list.sort((a, b) => cmp(a.key, b.key) || b.priority - a.priority || a.idx - b.idx);
   } else if (mode === 'priority') {
-    list.sort((a, b) => b.priority - a.priority || cmp(dueKey(a), dueKey(b)) || a.idx - b.idx);
+    list.sort((a, b) => b.priority - a.priority || cmp(a.key, b.key) || a.idx - b.idx);
   }
-  return list.map(({ idx, ...i }) => i);
+  return list.map(({ idx, key, ...i }) => i);
 }
 
 // Overdue tasks: 'first' (as sorted), 'last' (after everything else) or 'hide'.
@@ -385,8 +489,13 @@ export async function provider(settings, cfg, mod) {
       receivedAt = pushed.receivedAt;
       // ticked off on the mirror's remote: hidden until a push no longer contains them
       const done = await readDone(mod.id);
-      const fresh = Object.fromEntries(Object.entries(done).filter(([, at]) => Date.now() - at < 7 * 86400000));
-      return pushed.items.filter((i) => !(i.title in fresh)).map((i) => ({ ...i, ref: `sc:${i.title}` }));
+      const there = new Set(pushed.items.map(doneKey));
+      const valid = ([k, at]) => there.has(k) && Date.now() - at < 7 * 86400000;
+      const hidden = new Set(Object.entries(done).filter(valid).map(([k]) => k));
+      if (hidden.size < Object.keys(done).length) {
+        await changeDone(mod.id, (d) => Object.fromEntries(Object.entries(d).filter(valid))).catch(() => {});
+      }
+      return pushed.items.filter((i) => !hidden.has(doneKey(i))).map((i) => ({ ...i, ref: `sc:${doneKey(i)}` }));
     };
   } else if (settings.source === 'homeassistant') {
     key = hash('ha', settings.haUrl, settings.haToken, settings.haEntity);
@@ -407,7 +516,7 @@ export async function provider(settings, cfg, mod) {
   }
   const now = new Date();
   all = filterDue(all, settings.dueWithinDays, settings.includeNoDue, now, tz);
-  all = arrangeOverdue(sortItems(all, settings.sort), settings.overdue, now, tz);
+  all = arrangeOverdue(sortItems(all, settings.sort, tz), settings.overdue, now, tz);
   const items = all
     .slice(0, settings.maxItems)
     .map((i) => ({ ...i, overdue: isOverdue(i, now, tz) }));

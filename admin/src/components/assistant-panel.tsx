@@ -23,6 +23,10 @@ type Turn = {
   cost?: number;
   /** pages, modules and general settings before the proposal was applied – for "Undo" */
   before?: string;
+  /** the same right after applying – anything else since then was changed by hand or a later proposal */
+  after?: string;
+  /** saved since it was applied */
+  kept?: boolean;
   /** what the assistant proposes (pages, modules, the general settings it may change) */
   proposal?: Proposal;
   /** the working copy the proposal was made for (JSON) – the diff is shown against it */
@@ -64,7 +68,7 @@ export function AssistantButton() {
 }
 
 function AssistantPanel({ onClose }: { onClose: () => void }) {
-  const { cfg, touch, t, lang, setView } = useStore();
+  const { cfg, touch, t, lang, setView, dirty } = useStore();
   const confirm = useConfirm();
   const [turns, setTurns] = useState<Turn[]>(() => saved.turns);
   const [steps, setSteps] = useState<Change[]>([]);
@@ -160,6 +164,10 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
+  useEffect(() => {
+    if (!dirty) setTurns((all) => (all.some((y) => y.status === 'applied' && !y.kept) ? all.map((y) => (y.status === 'applied' ? { ...y, kept: true } : y)) : all));
+  }, [dirty]);
+
   const setStatus = (turn: Turn, patch: Partial<Turn>) => setTurns((all) => all.map((y) => (y === turn ? { ...y, ...patch } : y)));
   const apply = async (turn: Turn) => {
     // changed by hand since the proposal was made: those edits would be replaced
@@ -170,8 +178,15 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     cfg.modules = p.modules;
     Object.assign(cfg.general, p.general);
     touch();
-    setStatus(turn, { status: 'applied', before });
+    setStatus(turn, { status: 'applied', before, after: snapshot() });
     toast.success(t('Changes applied – check them and save.'));
+  };
+
+  const undo = async (turn: Turn) => {
+    if (snapshot() !== turn.after && !(await confirm({ title: t('Undo the proposal?'), description: t('Pages, modules or settings were changed since the proposal was applied. Undoing goes back to the state before it – those later changes are lost as well.'), action: t('Undo'), destructive: true }))) return;
+    restore(turn.before!);
+    // proposals applied after it are gone, too
+    setTurns((all) => all.map((y, i) => (y.status === 'applied' && i >= all.indexOf(turn) ? { ...y, status: 'discarded', before: undefined, after: undefined } : y)));
   };
 
   const openSettings = () => {
@@ -259,10 +274,10 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
                 {x.status === 'discarded' && <p className="mt-2 text-xs text-muted-foreground">{t('Discarded – nothing was changed.')}</p>}
                 {x.status === 'applied' && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-1"><Check className="size-3.5 text-success" />{t('Applied – not saved yet')}</span>
+                    <span className="flex items-center gap-1"><Check className="size-3.5 text-success" />{x.kept ? t('Applied') : t('Applied – not saved yet')}</span>
                     {x.before && (
                       <Button size="sm" variant="ghost" className="h-7 text-muted-foreground" disabled={busy}
-                        onClick={() => { restore(x.before!); setStatus(x, { status: 'discarded', before: undefined }); }}>
+                        onClick={() => undo(x)}>
                         <Undo2 />
                         {t('Undo')}
                       </Button>

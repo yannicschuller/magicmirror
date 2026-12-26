@@ -40,7 +40,7 @@ export async function wastecollect(path, { body, timeout = 30000 } = {}) {
 export async function fetchService(service, days = 120) {
   const args = service.args && typeof service.args === 'object' ? service.args : {};
   const key = `wastesvc:${service.source}:${JSON.stringify(args)}`;
-  return cached(key, 3 * 3600, async () => (await wastecollect('/fetch', { body: { source: service.source, args, days: Math.max(days, 120) }, timeout: 120000 })).entries || []);
+  return cached(key, 3 * 3600, async () => (await wastecollect('/fetch', { body: { source: service.source, args, days: Math.max(days, 120), past: 7 }, timeout: 120000 })).entries || []);
 }
 
 /** Admin API (mounted at /api/admin/waste): proxies the sidecar's lookups. */
@@ -169,5 +169,7 @@ export async function waste(settings, cfg) {
   const list = [...sorted.filter(([d]) => d < today), ...sorted.filter(([d]) => d >= today).slice(0, settings.maxEntries)]
     .map(([date, items]) => ({ date, items, past: date < today }));
 
-  return { today, tomorrow: addDays(today, 1), days: list, errors };
+  // the mirror never sees addresses and URLs, so it is told whether anything is set up
+  const configured = Boolean(service?.source || settings.manual.length || settings.sources.some((s) => s.url));
+  return { today, tomorrow: addDays(today, 1), days: list, errors, configured };
 }

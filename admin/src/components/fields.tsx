@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { IconButton } from '@/components/icon-button';
 import { WasteServiceField } from '@/components/waste-service-field';
 import { api, errorMessage, keyOf } from '@/lib/api';
-import { applyDefaults, type Field, type Option, type Values } from '@/lib/shared';
+import { applyDefaults, validTimezone, type Field, type Option, type Values } from '@/lib/shared';
 import { useStore } from '@/lib/store';
 
 // ---- small building blocks ------------------------------------------------------------------
@@ -244,7 +244,13 @@ function FieldInput({ field, values, onChange }: { field: Field; values: Values;
     case 'location':
       return (
         <FieldRow field={field} wide>
-          <LocationField value={v} onValue={set} />
+          <LocationField value={v} onValue={set} clearable={field.default === null} />
+        </FieldRow>
+      );
+    case 'timezone':
+      return (
+        <FieldRow field={field} htmlFor={id}>
+          <TimezoneInput id={id} value={v} onValue={set} />
         </FieldRow>
       );
     case 'transitStop':
@@ -302,6 +308,43 @@ function FieldInput({ field, values, onChange }: { field: Field; values: Values;
         </FieldRow>
       );
   }
+}
+
+// Older browsers cannot list the zones – then it is a plain text field.
+const ZONES: string[] = (() => {
+  try {
+    return (Intl as unknown as { supportedValuesOf: (k: string) => string[] }).supportedValuesOf('timeZone');
+  } catch {
+    return [];
+  }
+})();
+
+/** Time zone with suggestions; only existing zones end up in the config. */
+function TimezoneInput({ id, value, onValue }: { id: string; value: string; onValue: (v: string) => void }) {
+  const [text, setText] = useState(value ?? '');
+  useEffect(() => setText(value ?? ''), [value]);
+  return (
+    <>
+      <Input
+        id={id}
+        list={`${id}-zones`}
+        value={text}
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={!validTimezone(text) || undefined}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (validTimezone(e.target.value)) onValue(e.target.value);
+        }}
+        onBlur={() => setText(value ?? '')}
+      />
+      <datalist id={`${id}-zones`}>
+        {ZONES.map((z) => (
+          <option key={z} value={z} />
+        ))}
+      </datalist>
+    </>
+  );
 }
 
 function ColorInput({ id, label, value, onValue }: { id: string; label: string; value: string; onValue: (v: string) => void }) {
@@ -409,11 +452,12 @@ function SearchBox<R>({
   );
 }
 
-function Current({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+function Current({ icon, children, action }: { icon: ReactNode; children: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex items-center gap-2.5 rounded-lg bg-secondary px-3 py-2 text-sm [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-primary">
       {icon}
       <div className="min-w-0 truncate">{children}</div>
+      {action}
     </div>
   );
 }
@@ -421,14 +465,32 @@ function Current({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 type Loc = { name: string; lat: number; lon: number };
 type GeoResult = { name: string; region: string; lat: number; lon: number };
 
-function LocationField({ value, onValue }: { value: Loc | null; onValue: (v: Loc) => void }) {
+function LocationField({ value, onValue, clearable }: { value: Loc | null; onValue: (v: Loc | null) => void; clearable: boolean }) {
   const { t } = useStore();
   const [name, setName] = useState(value?.name || '');
   const [lat, setLat] = useState(value?.lat !== undefined ? String(value.lat) : '');
   const [lon, setLon] = useState(value?.lon !== undefined ? String(value.lon) : '');
   return (
     <div className="flex flex-col gap-2">
-      <Current icon={<MapPin />}>
+      <Current
+        icon={<MapPin />}
+        action={
+          clearable && value ? (
+            <IconButton
+              label={t('Remove')}
+              className="-my-1 ml-auto shrink-0 hover:text-destructive"
+              onClick={() => {
+                onValue(null);
+                setName('');
+                setLat('');
+                setLon('');
+              }}
+            >
+              <X />
+            </IconButton>
+          ) : null
+        }
+      >
         {value ? (
           <>
             <b className="font-semibold">{value.name || t('Location')}</b>{' '}

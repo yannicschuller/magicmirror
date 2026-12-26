@@ -795,6 +795,8 @@ body.night-clock .module:not(.mod-clock), body.night-clock #dots, body.night-clo
 /* Power-saving mode: no blur / shadow effects (expensive for WebKit on a Pi 3) */
 body.eco *, body.eco *::before, body.eco *::after { filter: none !important; backdrop-filter: none !important; box-shadow: none !important; text-shadow: none !important; }
 body.eco .flights .fl-photo img.fl-ph-bg { display: none; }
+/* nor endless animations: each one makes the graphics chip draw 60 pictures a second */
+body.eco .loading, body.eco .hint.lvl-severe::after, body.eco .f1-countdown.live::after, body.eco .f1-live-dot, body.eco .fb-live-dot { animation: none !important; }
 
 /* Burn-in protection: everything except the full-screen background moves a few pixels
    (transform does not change the layout; the full-screen area would lose "fixed" inside a
@@ -804,19 +806,21 @@ body.eco .flights .fl-photo img.fl-ph-bg { display: none; }
 
 /* width "half": an area with a visible half-width module lays its modules out in rows –
    two half modules share a row, full ones take a row of their own, a half module that is
-   alone (its neighbour hidden) grows to the full width. */
-.region:has(> .module.half:not(.off):not(.no-content)) {
+   alone (its neighbour hidden) grows to the full width. The class is set by markHalves() in
+   mirror.js: the same as a :has() selector made every changed text on the page several times
+   as expensive. */
+.region.halves {
   flex-direction: row; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; justify-content: flex-start;
 }
-.region:has(> .module.half:not(.off):not(.no-content))::before, .region:has(> .module.half:not(.off):not(.no-content))::after { display: none; }
-.region:has(> .module.half:not(.off):not(.no-content)) > .module { flex: 1 1 100%; min-width: 0; }
-.region:has(> .module.half:not(.off):not(.no-content)) > .module.half { flex: 1 1 calc(50% - 1.2vmin); }
+.region.halves::before, .region.halves::after { display: none; }
+.region.halves > .module { flex: 1 1 100%; min-width: 0; }
+.region.halves > .module.half { flex: 1 1 calc(50% - 1.2vmin); }
 /* side by side the area's height no longer limits a "fill" module by itself */
-.region:has(> .module.half:not(.off):not(.no-content)) > .module.fill { max-height: 100%; overflow: hidden; }
-.region[data-region^='middle']:has(> .module.half:not(.off):not(.no-content)) { align-content: safe center; }
-.region[data-region^='bottom']:has(> .module.half:not(.off):not(.no-content)) { align-content: flex-end; }
-.region[data-region$='center']:has(> .module.half:not(.off):not(.no-content)) { justify-content: center; }
-.region[data-region$='right']:has(> .module.half:not(.off):not(.no-content)) { justify-content: flex-end; }
+.region.halves > .module.fill { max-height: 100%; overflow: hidden; }
+.region[data-region^='middle'].halves { align-content: safe center; }
+.region[data-region^='bottom'].halves { align-content: flex-end; }
+.region[data-region$='center'].halves { justify-content: center; }
+.region[data-region$='right'].halves { justify-content: flex-end; }
 
 /* notifications: a card at the top, above the night dimming */
 #notify { position: fixed; top: 4vmin; left: 50%; z-index: 20; display: flex; align-items: center; gap: 1.6vmin; min-width: min(50vw, 60vmin); max-width: 80vw;

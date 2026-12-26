@@ -5,7 +5,7 @@ import { CheckChip, OptionSelect } from '@/components/fields';
 import { ScheduleEditor } from '@/components/schedule-editor';
 import type { Page } from '@/lib/shared';
 import { useStore } from '@/lib/store';
-import { MODULE_TYPES } from '@/lib/shared';
+import { displayId, MODULE_TYPES } from '@/lib/shared';
 import { CONDITIONS as CONDITIONS_JS } from '../../../public/shared/conditions.js';
 
 const CONDITIONS = CONDITIONS_JS as Record<string, { label: string } | undefined>;
@@ -26,6 +26,9 @@ export function PageOptions({ p }: { p: Page }) {
   // modules with a condition (tasks, flights, F1 …) can decide whether this page rotates
   const candidates = cfg.modules.filter((m) => CONDITIONS[m.type]);
   const cond = cfg.modules.find((m) => m.id === p.showWhen);
+  // mirrors by the URL name the server will store; one that no longer exists does not count
+  const mirrors = ((cfg.general.displays || []) as { id: string; name: string }[]).map((d) => ({ id: displayId(d), name: d.name })).filter((d, i, all) => d.id && all.findIndex((x) => x.id === d.id) === i);
+  const chosen = (p.displays || []).filter((id) => mirrors.some((d) => d.id === id));
   const set = (patch: Partial<Page>) => {
     Object.assign(p, patch);
     touch();
@@ -89,18 +92,18 @@ export function PageOptions({ p }: { p: Page }) {
           {cond ? t(CONDITIONS[cond.type]!.label) : t('e.g. an F1 page only on race weekends, a flights page only while an aircraft is nearby, a to-do page only with open tasks. The module does not have to be on this page.')}
         </p>
       </div>
-      {(cfg.general.displays as { id: string; name: string }[] | undefined)?.length ? (
+      {mirrors.length ? (
         <div className="flex flex-col gap-1.5">
           <span className="text-sm">{t('Show on these mirrors')}</span>
           <div className="flex flex-wrap gap-1.5">
-            <CheckChip checked={!p.displays?.length} onChange={(c) => c && set({ displays: [] })}>
+            <CheckChip checked={!chosen.length} onChange={(c) => c && set({ displays: [] })}>
               {t('All mirrors')}
             </CheckChip>
-            {(cfg.general.displays as { id: string; name: string }[]).map((d) => (
+            {mirrors.map((d) => (
               <CheckChip
                 key={d.id}
-                checked={!!p.displays?.includes(d.id)}
-                onChange={(c) => set({ displays: c ? [...(p.displays || []), d.id] : (p.displays || []).filter((x) => x !== d.id) })}
+                checked={chosen.includes(d.id)}
+                onChange={(c) => set({ displays: c ? [...chosen, d.id] : chosen.filter((x) => x !== d.id) })}
               >
                 {d.name || d.id}
               </CheckChip>

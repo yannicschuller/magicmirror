@@ -3,11 +3,14 @@
 // general settings) works with tools on a copy of the configuration the admin sends; the
 // result goes back to the admin as unsaved changes – nothing is saved or shown on the mirror
 // until the user saves. Secret settings (keys, tokens, private URLs) never leave the server.
-import Anthropic from '@anthropic-ai/sdk';
-import { GENERAL_FIELDS, MODULE_TYPES, REGIONS, applyDefaults, normalizeConfig, placementOn, publicConfig, uid } from '../public/shared/modules.js';
+import { GENERAL_FIELDS, MODULE_TYPES, REGIONS, applyDefaults, normalizeConfig, placementOn, publicConfig, uid, validTimezone } from '../public/shared/modules.js';
 import { translator, langOf, LANGUAGES } from '../public/shared/i18n.js';
 import { searchStops } from './providers/transit.js';
 import { searchPlaces } from './providers/route.js';
+
+// Loaded with the first request: the SDK takes about 20 MB of memory and most of the time
+// nobody talks to the assistant.
+let Anthropic = null;
 
 const MAX_STEPS = 30; // tool rounds per request
 const SESSION_TTL = 2 * 3600 * 1000;
@@ -111,13 +114,21 @@ function visibleSettings(type, settings) {
 }
 
 // A list Claude changes (calendars, cameras …) never shows it the secret values of its
-// entries: keep them from the entry at the same position, or from an entry with the same name.
+// entries: keep them from the entry with the same name, or – for a renamed entry – from the one
+// at the same position. Each old entry is used once, so a new entry never gets another's secret.
 function keepListSecrets(field, before, after) {
   const secrets = field.fields.filter((x) => x.secret).map((x) => x.key);
   if (!secrets.length || !Array.isArray(before)) return after;
+  const free = new Set(before.keys());
+  const from = new Map(); // new position → old position
+  const take = (i, j) => j >= 0 && free.delete(j) && from.set(i, j);
+  const sameName = (i, j) => free.has(j) && !!after[i]?.name && before[j]?.name === after[i].name;
+  after.forEach((_, i) => sameName(i, i) && take(i, i));
+  after.forEach((_, i) => from.has(i) || take(i, before.findIndex((_b, j) => sameName(i, j))));
+  after.forEach((_, i) => from.has(i) || take(i, i));
   return after.map((item, i) => {
     if (!item || typeof item !== 'object') return item;
-    const old = before.find((b) => b && item.name && b.name === item.name) || before[i];
+    const old = before[from.get(i)];
     const out = { ...item };
     for (const k of secrets) out[k] = old?.[k] ?? '';
     return out;
@@ -154,9 +165,11 @@ function applyPlacement(mod, input, pageIds) {
     mod.pages = input.pages.includes('*') ? ['*'] : [...new Set(input.pages)];
   }
   if (input.title !== undefined) mod.title = String(input.title);
-  if (input.width !== undefined) mod.width = input.width === 'half' ? 'half' : 'full';
-  if (input.height !== undefined) mod.height = input.height === 'fill' ? 'fill' : 'auto';
-  if (input.order !== undefined && Number.isFinite(Number(input.order))) mod.order = Number(input.order);
+  // also in its own placements on single pages – those win over the module's defaults
+  const places = [mod, ...Object.values(mod.placements || {})];
+  if (input.width !== undefined) for (const p of places) p.width = input.width === 'half' ? 'half' : 'full';
+  if (input.height !== undefined) for (const p of places) p.height = input.height === 'fill' ? 'fill' : 'auto';
+  if (input.order !== undefined && Number.isFinite(Number(input.order))) for (const p of places) p.order = Number(input.order);
   if (input.enabled !== undefined) mod.enabled = !!input.enabled;
 }
 
@@ -204,6 +217,8 @@ export async function runTool(name, input, work, { lang = 'en', uiLang = lang, s
       const src = page(input.id);
       const copy = { ...clone(src), id: uid('p'), name: String(input.name || `${src.name} 2`) };
       work.pages.splice(work.pages.indexOf(src) + 1, 0, copy);
+      // modules on every page: same place on the copy as on the original
+      for (const m of work.modules) if (m.pages.includes('*') && m.placements?.[src.id]) m.placements[copy.id] = clone(m.placements[src.id]);
       const copied = [];
       for (const m of work.modules.filter((x) => !x.pages.includes('*') && x.pages.includes(src.id))) {
         const place = placementOn(m, src.id);
@@ -261,6 +276,10 @@ export async function runTool(name, input, work, { lang = 'en', uiLang = lang, s
           ignored.push(`${k} (${GENERAL_FIELDS.some((x) => x.key === k) ? 'not changeable by the assistant' : 'unknown'})`);
           continue;
         }
+        if (f.type === 'timezone' && !validTimezone(v)) {
+          ignored.push(`${k} (not a known time zone, use e.g. Europe/Berlin)`);
+          continue;
+        }
         const next = applyDefaults([f], { [k]: v })[k];
         if (JSON.stringify(next) !== JSON.stringify(work.general[k])) {
           work.general[k] = next;
@@ -308,6 +327,7 @@ export function resetSession(id) {
 
 // Errors carry an English message id; the admin translates it.
 function friendlyError(err) {
+  if (!Anthropic) return err.message;
   if (err instanceof Anthropic.AuthenticationError) return 'The Claude API key is not valid.';
   if (err instanceof Anthropic.PermissionDeniedError) return 'The Claude API key may not use this model.';
   if (err instanceof Anthropic.RateLimitError) return 'Too many requests to Claude – try again in a minute.';
@@ -325,6 +345,7 @@ export async function runAssistant({ config, sessionId, text, adminLang = 'en', 
   const apiKey = config?.general?.assistantApiKey || process.env.ANTHROPIC_API_KEY;
   if (!apiKey && !client) throw new Error('Please enter a Claude API key in General → AI assistant first.');
   const model = config.general.assistantModel || 'claude-opus-5-5';
+  Anthropic ||= (await import('@anthropic-ai/sdk')).default;
   client ||= new Anthropic({ apiKey });
   const work = normalizeConfig(clone(config));
   const session = sessionFor(sessionId);
@@ -352,16 +373,18 @@ export async function runAssistant({ config, sessionId, text, adminLang = 'en', 
         ...fallback,
       });
       if (res.usage) cost += costOf(res.model || model, res.usage);
-      // whole content back, unchanged (thinking blocks must stay as they came)
-      session.messages.push({ role: 'assistant', content: res.content });
-      if (res.stop_reason === 'refusal') {
-        reply = 'The assistant declined this request.';
-        break;
-      }
+      // whole content back, unchanged (thinking blocks must stay as they came); an empty turn
+      // may not be sent back later
+      if (res.content.length) session.messages.push({ role: 'assistant', content: res.content });
       const calls = res.content.filter((b) => b.type === 'tool_use');
       if (res.stop_reason !== 'tool_use' || !calls.length) {
-        reply = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-        if (res.stop_reason === 'max_tokens') reply ||= 'The answer was too long – please ask for less at once.';
+        if (res.stop_reason === 'refusal') reply = 'The assistant declined this request.';
+        else {
+          reply = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+          if (res.stop_reason === 'max_tokens') reply ||= 'The answer was too long – please ask for less at once.';
+        }
+        // cut off in the middle of tool calls: not run, but the next request needs their results
+        if (calls.length) session.messages.push({ role: 'user', content: calls.map((c) => ({ type: 'tool_result', tool_use_id: c.id, content: 'Not run: the answer was cut off.', is_error: true })) });
         break;
       }
       const results = [];

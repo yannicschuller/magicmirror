@@ -12,9 +12,9 @@ import type { Values } from '@/lib/shared';
 import { useStore } from '@/lib/store';
 
 // Waste collection by town/address via the optional "wastecollect" sidecar (compose profile "waste").
-// Value stored in the module settings: null | { source, title, args, labels }.
+// Value stored in the module settings: null | { source, title, args, labels, presets }.
 
-export type WasteService = { source: string; title: string; args: Record<string, string>; labels?: Record<string, string> };
+export type WasteService = { source: string; title: string; args: Record<string, string>; labels?: Record<string, string>; presets?: string[] };
 
 type SearchResult = { id: string; title: string; service: string; source: string; country: string; args_template: Record<string, unknown> };
 type Lookup = { kind: 'search' | 'list' | 'suggest'; ids?: boolean; multi?: boolean; depends?: string[]; placeholder?: string };
@@ -93,7 +93,7 @@ export function WasteServiceField({ value, values, onValue }: { value: WasteServ
           onPick={(r) => {
             const args: Record<string, string> = {};
             for (const [k, v] of Object.entries(r.args_template || {})) args[k] = Array.isArray(v) ? v.join(',') : String(v);
-            onValue({ source: r.source, title: r.title, args, labels: {} });
+            onValue({ source: r.source, title: r.title, args, labels: {}, presets: Object.keys(args).filter((k) => args[k] !== '') });
             setSearching(false);
           }}
           onCancel={value ? () => setSearching(false) : undefined}
@@ -181,8 +181,8 @@ function ServiceParams({ value, types, onValue }: { value: WasteService; types: 
   const { t, lang } = useStore();
   const [info, setInfo] = useState<{ data?: ParamsInfo; error?: string }>({});
   const [test, setTest] = useState<{ loading?: boolean; result?: FetchResult; error?: ApiErr }>({});
-  // presets from the search entry (e.g. the service key) stay hidden
-  const presets = useRef(new Set(Object.keys(value.args || {}).filter((k) => value.args[k] !== '')));
+  // presets from the search entry (e.g. the service key) stay hidden – not what the user entered
+  const presets = new Set(value.presets || []);
   const [showPresets, setShowPresets] = useState(false);
 
   useEffect(() => {
@@ -196,7 +196,7 @@ function ServiceParams({ value, types, onValue }: { value: WasteService; types: 
   }, [value.source, lang]);
 
   const params = info.data?.params || [];
-  const visible = params.filter((p) => !presets.current.has(p.name) || showPresets);
+  const visible = params.filter((p) => !presets.has(p.name) || showPresets);
   const hiddenCount = params.length - visible.length;
 
   /** Set one argument; clears parameters that depend on it (cascading lookups). */

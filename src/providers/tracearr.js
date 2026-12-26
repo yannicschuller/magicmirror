@@ -84,17 +84,18 @@ export async function provider(settings, cfg, mod = {}, { now = Date.now() } = {
   if (!String(settings.url || '').trim() || !token) return { needsSetup: true };
   const base = normalizeUrl(settings.url);
   const tz = cfg.general?.timezone || 'UTC';
-  const raw = await cached(`tracearr:${base}:${token}:${tz}`, 10, async () => {
-    const [streams, today] = await Promise.all([
-      getJson(base, '/api/v1/public/streams', token),
-      settings.showStats === false ? null : getJson(base, `/api/v1/public/stats/today?timezone=${encodeURIComponent(tz)}`, token).catch(() => null),
-    ]);
-    if (!Array.isArray(streams?.data)) throw new Error('Unexpected answer from Tracearr');
-    return { streams, today };
-  });
+  // two entries: modules with and without statistics share the streams
+  const [streams, today] = await Promise.all([
+    cached(`tracearr:${base}:${token}`, 10, async () => {
+      const j = await getJson(base, '/api/v1/public/streams', token);
+      if (!Array.isArray(j?.data)) throw new Error('Unexpected answer from Tracearr');
+      return j;
+    }),
+    settings.showStats === false ? null : cached(`tracearr:today:${base}:${token}:${tz}`, 10, () => getJson(base, `/api/v1/public/stats/today?timezone=${encodeURIComponent(tz)}`, token).catch(() => null)),
+  ]);
 
   const keep = new Map();
-  const list = raw.streams.data
+  const list = streams.data
     .filter((s) => s.state !== 'stopped' && (settings.showPaused !== false || s.state === 'playing'))
     // playing first, then the most recently started
     .sort((a, b) => (a.state === 'playing' ? 0 : 1) - (b.state === 'playing' ? 0 : 1) || Date.parse(b.startedAt || 0) - Date.parse(a.startedAt || 0))
@@ -111,8 +112,8 @@ export async function provider(settings, cfg, mod = {}, { now = Date.now() } = {
     });
   if (mod.id) posters.set(mod.id, keep);
 
-  const sum = raw.streams.summary || {};
-  const t = raw.today;
+  const sum = streams.summary || {};
+  const t = today;
   return {
     streams: list,
     total: int(sum.total) ?? list.length,

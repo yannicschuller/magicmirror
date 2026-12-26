@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Archive, Bell, Bot, Clock, Monitor, Moon, Palette, Radar, Settings2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FieldsForm } from '@/components/fields';
 import { GENERAL_FIELDS, GENERAL_GROUPS } from '@/lib/shared';
+import { followDisplayIds } from '@/lib/helpers';
 import { useStore } from '@/lib/store';
 import { SystemCard } from './system-card';
 import { useActiveTabVisible } from '@/lib/use-active-tab-visible';
@@ -46,6 +47,12 @@ export function GeneralView() {
     window.addEventListener(TAB_EVENT, on);
     return () => window.removeEventListener(TAB_EVENT, on);
   }, []);
+  const displayIds = useRef(new WeakMap<object, string>());
+  useEffect(() => followDisplayIds(cfg, displayIds.current), [cfg]); // the names before editing
+  const change = () => {
+    followDisplayIds(cfg, displayIds.current);
+    touch();
+  };
   const bar = useActiveTabVisible<HTMLDivElement>(tab);
   return (
     <Tabs value={tab} onValueChange={pick} className="mx-auto flex w-full max-w-4xl flex-col gap-4">
@@ -70,7 +77,7 @@ export function GeneralView() {
               <CardDescription>{t(DESCRIPTIONS[g.id] || '')}</CardDescription>
             </CardHeader>
             <CardContent>
-              <FieldsForm fields={GENERAL_FIELDS.filter((f) => (f.group || 'basics') === g.id)} values={cfg.general} onChange={touch} />
+              <FieldsForm fields={GENERAL_FIELDS.filter((f) => (f.group || 'basics') === g.id)} values={cfg.general} onChange={change} />
             </CardContent>
           </Card>
           {g.id === 'system' && <SystemCard />}

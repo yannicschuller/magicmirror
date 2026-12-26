@@ -196,7 +196,7 @@ test('provider: replaying a past race gives live rows, grid is hidden after the 
     assert.deepEqual(d.nextSession.track, { wd: 'So', time: '15:00' });
     assert.equal(d.trackInfo.laps, 56);
     assert.deepEqual(d.grid.rows.map((r) => r.code), ['ANT', 'VER', 'BEA']);
-    assert.ok(calls.some((u) => /intervals\?session_key=11396&date>=2026-10-25T20:57:00&date<=2026-10-25T20:58:00/.test(u)));
+    assert.ok(calls.map(decodeURIComponent).some((u) => /intervals\?session_key=11396&date>=2026-10-25T20:57:00&date<=2026-10-25T20:58:00/.test(u)));
     // race result published → qualifying grid disappears
     raceResults = 22;
     const after = await f1(settings, cfg, {}, { now: Date.parse('2026-10-25T22:05:00Z') });
@@ -217,4 +217,27 @@ test('F1 extras: schema defaults and German strings', () => {
   assert.equal(deAll['Live positions'], 'Live-Positionen');
   assert.equal(deAll['Track time'], 'Streckenzeit');
   assert.equal(deAll['Qualifying result'], 'Qualifying-Ergebnis');
+});
+
+test('renderer: live until the race weekend ends, no "in running" afterwards', async () => {
+  const { registerHooks } = await import('node:module');
+  // the browser's absolute paths ("/shared/…")
+  registerHooks({ resolve: (id, ctx, next) => next(id.startsWith('/shared/') ? new URL(`../public${id}`, import.meta.url).href : id, ctx) });
+  await import('../public/mirror/renderers.js'); // first: the two import each other
+  const { f1: render } = await import('../public/mirror/f1.js');
+  const h = 3600e3;
+  const show = (key, ago, layout) => {
+    const start = new Date(Date.now() - ago).toISOString();
+    const el = { innerHTML: '' };
+    const s = { ...Object.fromEntries(MODULE_TYPES.f1.fields.map((f) => [f.key, f.default])), layout, showCountdown: true, showSessions: false };
+    const fmt = { t: (id, p = {}) => id.replace(/\{(\w+)\}/g, (_, k) => p[k]), f: () => ({ format: () => 'Sun' }), time: () => '15:00', locale: 'en-GB' };
+    const session = { key, label: key, start };
+    render(el, { settings: s }, { fmt, general: {} }).update({ round: 1, season: '2026', raceName: 'X', circuit: 'C', locality: 'L', country: 'D', sessions: [session], nextSession: session });
+    return el.innerHTML;
+  };
+  for (const layout of ['full', 'compact']) {
+    assert.match(show('Race', 2.5 * h, layout), /● LIVE/);
+    assert.match(show('Race', -1.5 * h, layout), /f1-cd-value">in /);
+    for (const [key, ago] of [['Race', 3.2 * h], ['Qualifying', 2.2 * h]]) assert.doesNotMatch(show(key, ago, layout), /LIVE|f1-cd-value|running/);
+  }
 });

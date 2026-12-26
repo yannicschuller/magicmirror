@@ -3,7 +3,7 @@
 
 export const WET_MM = 0.1; // per 15 minutes – below that it is dry
 
-// steps: [{ time: "YYYY-MM-DDTHH:MM" (local), mm }] starting with the current quarter hour
+// steps: [{ time: "YYYY-MM-DDTHH:MM" (local, start of the quarter hour), mm }] starting with the current quarter hour
 // → { kind: 'none' | 'starts' | 'stops' | 'continues', at, intensity, peak }
 export function rainSummary(steps) {
   if (!steps?.length) return { kind: 'none' };

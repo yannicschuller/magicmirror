@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { controlRouter, duePowerAction, parseTime } from '../src/control.js';
+import { controlRouter, duePowerAction, parseTime, startPowerSchedule } from '../src/control.js';
 import { publicConfig, defaultConfig } from '../public/shared/modules.js';
 
 function app(general) {
@@ -85,4 +85,13 @@ test('notifications: normalized from query/JSON and ntfy', async () => {
   assert.equal(a.wake, true, 'alerts wake the screen');
   assert.equal(makeNotification({ title: 'x', wake: 'false' }).wake, false);
   assert.deepEqual(fromNtfy({ title: 'Paket', message: 'ist da', priority: 4, tags: ['package'] }), { title: 'Paket', message: 'ist da', level: 'warn', icon: 'package' });
+});
+
+test('power schedule: a bad time zone does not end the server', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2026-11-03T10:00:00Z') });
+  const warn = t.mock.method(console, 'warn', () => {});
+  startPowerSchedule(() => ({ general: { timezone: 'Europe/Berln', shutdownAt: '23:30' } }), async () => {});
+  t.mock.timers.tick(7 * 60000);
+  await new Promise((r) => setImmediate(r)); // an unhandled rejection would fail the test run
+  assert.ok(warn.mock.callCount() > 0);
 });

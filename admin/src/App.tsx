@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ExternalLink, Loader2, LogOut, Save, Undo2, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,6 +20,7 @@ import { LANGUAGES, type Build } from '@/lib/shared';
 import { StoreProvider, useStore, useT, VIEWS, type View } from '@/lib/store';
 import { VersionBadge } from '@/components/version-badge';
 import { ChangesDialog } from '@/components/changes-dialog';
+import { ConflictDialog } from '@/components/conflict-dialog';
 import { UpdateIndicator } from '@/components/update-progress';
 import { SettingsSearch } from '@/components/settings-search';
 import { SetupWizard } from '@/components/setup-wizard';
@@ -120,6 +121,10 @@ function UserMenu() {
 function Shell() {
   const { t, view, setView, dirty, save, saving, discard, me } = useStore();
   const [showChanges, setShowChanges] = useState(false);
+  // saved or discarded by other means (Ctrl+S): do not open again with the next edit
+  useEffect(() => {
+    if (!dirty) setShowChanges(false);
+  }, [dirty]);
   const tabBar = useActiveTabVisible<HTMLDivElement>(view);
   return (
     <Tabs value={view} onValueChange={(v) => setView(v as View)} className="min-h-screen gap-0">
@@ -160,7 +165,8 @@ function Shell() {
               </>
             )}
             <ChangesDialog open={showChanges && dirty} onOpenChange={setShowChanges} />
-            <Button size="sm" onClick={save} disabled={!dirty || saving}>
+            <ConflictDialog />
+            <Button size="sm" onClick={() => save()} disabled={!dirty || saving}>
               {saving ? <Loader2 className="animate-spin" /> : <Save />}
               <span className="max-sm:sr-only">{t('Save')}</span>
             </Button>

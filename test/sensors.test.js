@@ -48,3 +48,16 @@ test('presence and lux polled from Home Assistant; unreachable keeps the screen 
   assert.equal(s.absent, false);
   assert.ok(s.error);
 });
+
+test('sunset trigger works in every time zone', async () => {
+  const { isNight } = await import('../public/shared/night.js');
+  const { sunPosition } = await import('../public/shared/astro.js');
+  for (const [lat, lon] of [[52.5, 13.4], [34, -118], [35.7, 139.7], [-33.9, 151.2], [40.7, -74], [-36.8, 174.8]]) {
+    for (let m = 0; m < 1440; m += 5) {
+      const now = new Date(Date.UTC(2026, 5, 22, 0, m));
+      const { altitude } = sunPosition(now, lat, lon);
+      if (Math.abs(altitude + 0.833) < 0.5) continue; // right at sunrise/sunset
+      assert.equal(isNight({ dimEnabled: true, nightTrigger: 'sun', location: { lat, lon } }, now), altitude < -0.833, `${lat},${lon} ${now.toISOString()}`);
+    }
+  }
+});

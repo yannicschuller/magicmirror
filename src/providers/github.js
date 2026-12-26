@@ -180,8 +180,9 @@ const etags = new Map(); // request key → { etag, data, link }
 const ETAG_MAX = 400;
 
 // GET (with ETag) or POST against the API. `map` normalises the body before
-// it is kept for 304 answers, so only small objects stay in memory.
-async function gh(ctx, url, { accept, map = (x) => x, resource = 'core', method = 'GET', body, priority = 'normal' } = {}) {
+// it is kept for 304 answers, so only small objects stay in memory. `variant`: whatever
+// `map` depends on besides the body (branch, name …) – each variant has its own answer.
+async function gh(ctx, url, { accept, variant = '', map = (x) => x, resource = 'core', method = 'GET', body, priority = 'normal' } = {}) {
   const full = url.startsWith('http') ? url : ctx.api + url;
   const until = blockedUntil(ctx.scope, resource);
   if (until) throw rateError(until);
@@ -196,7 +197,7 @@ async function gh(ctx, url, { accept, map = (x) => x, resource = 'core', method 
   const headers = { Accept: accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': API_VERSION, 'User-Agent': UA };
   if (ctx.token) headers.Authorization = `Bearer ${ctx.token}`;
   if (body) headers['Content-Type'] = 'application/json';
-  const key = `${ctx.scope}|${accept || ''}|${full}`;
+  const key = `${ctx.scope}|${accept || ''}|${full}|${variant}`;
   const prev = method === 'GET' ? etags.get(key) : null;
   if (prev) headers['If-None-Match'] = prev.etag;
   let res;
@@ -828,7 +829,7 @@ export async function provider(settings, cfg, mod, opts = {}) {
         const key = K('runs', r.full, branch);
         try {
           const data = await cached(key, liveRuns.has(key) && s.showRunning ? live - 2 : ttl.runs, async () => {
-            const { data } = await gh(ctx, `/repos/${r.full}/actions/runs?per_page=30`, { map: (j) => normRuns(j, branch, 10), priority: 'high' });
+            const { data } = await gh(ctx, `/repos/${r.full}/actions/runs?per_page=30`, { variant: branch, map: (j) => normRuns(j, branch, 10), priority: 'high' });
             if (data.active.length) liveRuns.add(key);
             else liveRuns.delete(key);
             return data;
@@ -870,7 +871,18 @@ export async function provider(settings, cfg, mod, opts = {}) {
       const list = [...repos.map((r) => ({ ...r, own: true })), ...followed.map((r) => ({ ...r, own: false }))];
       const items = await Promise.all(list.map(async (r) => {
         try {
-          const rel = await cached(K('rel', r.full, s.prereleases ? 1 : 0), ttl.releases, async () => (await gh(ctx, `/repos/${r.full}/releases?per_page=5`, { map: (x) => normRelease(x, !!s.prereleases) })).data);
+          const pre = !!s.prereleases;
+          const rel = await cached(K('rel', r.full, pre ? 1 : 0), ttl.releases, async () => {
+            const { data } = await gh(ctx, `/repos/${r.full}/releases?per_page=5`, { variant: pre ? 'pre' : '', map: (x) => ({ rel: normRelease(x, pre), any: x?.length > 0 }) });
+            if (data.rel || !data.any) return data.rel;
+            // only pre-releases lately (a beta phase): ask for the latest stable one
+            try {
+              return (await gh(ctx, `/repos/${r.full}/releases/latest`, { map: (x) => normRelease([x]) })).data;
+            } catch (err) {
+              if (err.status === 404) return null; // there is none
+              throw err;
+            }
+          });
           return rel ? { repo: r.name, own: r.own, ...rel } : {};
         } catch (err) {
           return { error: err };
@@ -931,7 +943,7 @@ export async function provider(settings, cfg, mod, opts = {}) {
     jobs.push(section('activity', async () => {
       const res = await Promise.all(repos.map(async (r) => {
         try {
-          return { list: await cached(K('events', r.full), ttl.events, async () => (await gh(ctx, `/repos/${r.full}/events?per_page=30`, { map: (x) => normEvents(x, r.name), priority: 'low' })).data) };
+          return { list: await cached(K('events', r.full, r.name), ttl.events, async () => (await gh(ctx, `/repos/${r.full}/events?per_page=30`, { variant: r.name, map: (x) => normEvents(x, r.name), priority: 'low' })).data) };
         } catch (err) {
           return { error: err };
         }

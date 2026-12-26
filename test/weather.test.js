@@ -92,6 +92,9 @@ test('weather: requests and maps the extra variables (metric)', async () => {
   assert.equal(d.daily[0].sunshine, 18000);
   assert.equal(d.daily[0].uv, 6.2);
   assert.equal(d.hourly[0].time, '2026-10-27T14:00', 'hourly starts at the current hour');
+  // Open-Meteo stamps precipitation at the end of its hour: 14:00–15:00 is the entry of 15:00
+  assert.deepEqual([d.hourly[0].pop, d.hourly[0].precip], [0, 0]);
+  assert.deepEqual([d.hourly[1].pop, d.hourly[1].precip], [20, 0.3]);
   assert.ok(!('air' in d), 'no air-quality request unless enabled');
   assert.ok(!calls.some((u) => u.host === 'air-quality-api.open-meteo.com'));
 });
@@ -213,5 +216,8 @@ test('rain in the next 2 hours: starts / stops / continues / none', async () => 
   assert.equal(rainSummary(q([0, 0.05, 0, 0])).kind, 'none');
   assert.equal(rainSummary(null).kind, 'none');
   const raw = { current: { time: '2026-11-03T15:30' }, minutely_15: { time: ['2026-11-03T15:15', '2026-11-03T15:30', '2026-11-03T15:45'], precipitation: [0, 0.2, 0.5] } };
-  assert.deepEqual(nowcastSteps(raw).map((s) => s.mm), [0.2, 0.5], 'starts with the current quarter hour');
+  assert.deepEqual(nowcastSteps(raw).slice(0, 8), [{ time: '2026-11-03T15:30', mm: 0.5 }], 'the current quarter hour is the value stamped at its end');
+  const inch = { current: { time: '2026-11-03T15:30' }, minutely_15: { time: ['2026-11-03T15:30', '2026-11-03T15:45', '2026-11-03T16:00'], precipitation: [0, 0, 0.08] } };
+  const r = rainSummary(nowcastSteps(inch, true));
+  assert.deepEqual([r.kind, r.at, r.intensity], ['starts', '2026-11-03T15:45', 'heavy'], 'inches are converted to mm');
 });

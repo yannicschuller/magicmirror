@@ -159,3 +159,9 @@ test('schema, condition, German strings and layout fixture fit together', () => 
   assert.equal(d.frames[d.now].t, now.toISOString());
   assert.ok(unrle(d.frames[9].d, d.size * d.size).some((x) => x >= 5));
 });
+
+test('renderer: an old picture is not called "now"', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../public/mirror/modules/radar.js', import.meta.url), 'utf8');
+  assert.match(src, /data\.stale \? '' : t\('now'\)/);
+  assert.match(src, /if \(data\.stale\) text = t\('Last update: \{when\}'/);
+});

@@ -98,8 +98,8 @@ test('speed test schedule', () => {
   const now = Date.parse('2026-10-29T12:00:00Z');
   const h = 3600e3;
   assert.equal(speedDue(undefined, 6, now), true);
-  assert.equal(speedDue({ result: { at: now - 5 * h }, attempt: now - 5 * h }, 6, now), false);
-  assert.equal(speedDue({ result: { at: now - 7 * h }, attempt: now - 7 * h }, 6, now), true);
+  assert.equal(speedDue({ result: { at: new Date(now - 5 * h).toISOString() }, attempt: now - 5 * h }, 6, now), false);
+  assert.equal(speedDue({ result: { at: new Date(now - 7 * h).toISOString() }, attempt: now - 7 * h }, 6, now), true);
   assert.equal(speedDue({ error: 'x', attempt: now - 10 * 60e3 }, 6, now), false); // retry after 30 min
   assert.equal(speedDue({ error: 'x', attempt: now - 40 * 60e3 }, 6, now), true);
 });
@@ -198,4 +198,23 @@ test('German translations cover all schema strings', () => {
   assert.deepEqual(missing, []);
   const keys = Object.keys(deNet);
   assert.deepEqual(keys, [...keys].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())));
+});
+
+test('speed test runs again after the interval', async () => {
+  const s = applyDefaults(schema.fields, { targets: `127.0.0.1:${tcpPort}`, dnsHost: '', speedTest: true, speedSize: 1, speedInterval: 1 });
+  const run = () => provider(s, { general: { locale: 'en-GB' } }, { id: 'speed-again' }, { speedBase: base, awaitSpeed: true });
+  const first = (await run()).speed.at;
+  assert.equal((await run()).speed.at, first, 'not yet');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 2 * 3600e3;
+  try {
+    await run();
+    assert.equal(speedDue({ result: { at: first } }, 1), true);
+    const later = realNow() + 2 * 3600e3;
+    Date.now = () => later;
+    // the second run started two hours later, so nothing is due any more after it
+    assert.equal(speedDue({ result: { at: new Date(later).toISOString() } }, 1), false);
+  } finally {
+    Date.now = realNow;
+  }
 });

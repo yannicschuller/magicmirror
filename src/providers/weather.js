@@ -27,28 +27,40 @@ async function openMeteo(loc, timezone, units = 'metric') {
   );
 }
 
-// The next 8 quarter hours (2 h) from the current one; precipitation in mm (or inch).
-export function nowcastSteps(raw) {
+// The next 8 quarter hours (2 h) from the current one: { time: start of the quarter hour, mm }.
+// Open-Meteo's value at 14:15 is the sum of the *preceding* 15 minutes (14:00–14:15).
+export function nowcastSteps(raw, imperial = false) {
   const m = raw.minutely_15;
   if (!m?.time?.length) return null;
   const now = raw.current?.time || '';
-  let i = m.time.findIndex((t) => t > now);
-  i = i <= 0 ? 0 : i - 1; // the quarter hour we are in
-  return m.time.slice(i, i + 8).map((time, j) => ({ time, mm: m.precipitation[i + j] ?? 0 }));
+  const i = Math.max(0, m.time.findIndex((t) => t > now)); // ends after now: the quarter hour we are in
+  return m.time.slice(i, i + 8).map((end, j) => ({ time: quarterBefore(end), mm: (m.precipitation[i + j] ?? 0) * (imperial ? 25.4 : 1) }));
 }
+// "2026-12-26T14:00" → "2026-12-26T13:45"
+const quarterBefore = (time) => new Date(Date.parse(`${time}Z`) - 15 * 60000).toISOString().slice(0, 16);
+
+// Weather code of the hour starting at index i: rain, snow … describe the hour before their
+// timestamp (→ next entry), cloud and fog codes the moment itself.
+const FALLING = 51; // codes from here on are precipitation
+const codeOf = (codes, i) => {
+  const next = codes[i + 1];
+  return next != null && (next >= FALLING || codes[i] >= FALLING) ? next : codes[i];
+};
 
 function hourlyFromNow(raw) {
   const h = raw.hourly;
   const nowHour = raw.current.time.slice(0, 13); // "YYYY-MM-DDTHH"
   const start = Math.max(0, h.time.findIndex((t) => t.slice(0, 13) >= nowHour));
   const rows = [];
-  for (let i = start; i < h.time.length; i++) {
+  // Precipitation and its probability are for the hour *before* the timestamp: the hour
+  // 14:00–15:00 is in the entry of 15:00.
+  for (let i = start; i < h.time.length - 1; i++) {
     rows.push({
       time: h.time[i],
       temp: h.temperature_2m[i],
-      pop: h.precipitation_probability[i],
-      precip: h.precipitation[i],
-      code: h.weather_code[i],
+      pop: h.precipitation_probability[i + 1],
+      precip: h.precipitation[i + 1],
+      code: codeOf(h.weather_code, i),
       uv: h.uv_index[i],
       gust: h.wind_gusts_10m[i],
       isDay: h.is_day[i] === 1,
@@ -128,7 +140,7 @@ export async function weather(settings, cfg) {
       precip: c.precipitation ?? null,
     },
     hourly: hourlyFromNow(raw).slice(0, 48),
-    nowcast: nowcastSteps(raw),
+    nowcast: nowcastSteps(raw, imperial),
     daily: d.time.map((date, i) => ({
       date,
       code: d.weather_code[i],

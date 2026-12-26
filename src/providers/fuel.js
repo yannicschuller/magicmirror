@@ -88,7 +88,7 @@ export function cheapestOf(stations, fuelTypes) {
 
 const ttlOf = (settings) => Math.max(MIN_TTL, (Number(settings.refreshSeconds) || 600) - 15);
 const get = (path, params, key, ttl) =>
-  cached(`tk:${key}`, ttl, async () => check(await fetchJson(`${API}/${path}?${new URLSearchParams(params)}`)));
+  cached(`tk:${key}`, ttl, async () => check(await fetchJson(`${API}/${path}?${new URLSearchParams(params)}`)), { retry: MIN_TTL });
 
 async function nearby(settings, loc, apikey) {
   const params = { lat: loc.lat.toFixed(4), lng: loc.lon.toFixed(4), rad: String(Math.min(25, Math.max(1, settings.radius))), sort: 'dist', type: 'all', apikey };

@@ -196,9 +196,10 @@ export async function flights(settings, cfg, mod) {
   } else {
     const nm = Math.min(250, Math.ceil(settings.radiusKm / 1.852));
     const build = ONLINE[settings.source] || ONLINE.adsblol;
-    // Online APIs are rate limited – never ask more often than every 5 s.
-    // adsb.lol allows ~500 requests per day and IP – at most one call every 3 min keeps it running 24/7.
-    const data = await cached(`flights:${settings.source}:${lat}:${lon}:${nm}`, Math.max(ONLINE_MIN_INTERVAL, settings.refreshSeconds - 1), () => fetchJson(build(lat, lon, nm), { timeout: 10000 }));
+    // Online APIs are rate limited:
+    // adsb.lol allows ~500 requests per day and IP – at most one call every 3 min keeps it running 24/7,
+    // also while it answers with errors (retry).
+    const data = await cached(`flights:${settings.source}:${lat}:${lon}:${nm}`, Math.max(ONLINE_MIN_INTERVAL, settings.refreshSeconds - 1), () => fetchJson(build(lat, lon, nm), { timeout: 10000 }), { retry: ONLINE_MIN_INTERVAL });
     list = data.ac || data.aircraft || [];
   }
 

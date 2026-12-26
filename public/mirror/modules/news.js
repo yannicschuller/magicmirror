@@ -1,5 +1,5 @@
 // News / RSS renderer: list of headlines or a single rotating ticker line.
-import { esc } from '../renderers.js';
+import { esc, setHtml } from '../renderers.js';
 
 export default function render(el, mod, ctx) {
   const s = mod.settings;
@@ -32,13 +32,13 @@ export default function render(el, mod, ctx) {
   const empty = () => `<div class="dim">${s.feeds?.length ? t('No headlines') : t('No feed set up')}</div>${errors()}`;
 
   const renderList = () => {
-    if (!data.items.length) return (el.innerHTML = empty());
-    el.innerHTML = `<div class="news-list">${data.items
+    if (!data.items.length) return setHtml(el, empty());
+    setHtml(el, `<div class="news-list">${data.items
       .map((it) => {
         const m = meta(it);
         return `<div class="news-item"><div class="news-title">${esc(it.title)}</div>${m ? `<div class="news-meta dim small">${m}</div>` : ''}${desc(it)}</div>`;
       })
-      .join('')}</div>${errors()}`;
+      .join('')}</div>${errors()}`);
   };
 
   const tickerHtml = (it) => {
@@ -46,10 +46,10 @@ export default function render(el, mod, ctx) {
     return `${m ? `<span class="news-meta accent small">${m}</span>` : ''}<span class="news-title">${esc(it.title)}</span>${desc(it)}`;
   };
   const renderTicker = (animate) => {
-    if (!data.items.length) return (el.innerHTML = empty());
+    if (!data.items.length) return setHtml(el, empty());
     let box = el.querySelector('.news-ticker');
     if (!box) {
-      el.innerHTML = '<div class="news-ticker"></div>';
+      setHtml(el, '<div class="news-ticker"></div>');
       box = el.firstChild;
       animate = false;
     }

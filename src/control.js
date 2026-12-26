@@ -112,11 +112,11 @@ export function startPowerSchedule(getConfig, power) {
   const started = Date.now();
   const timer = setInterval(async () => {
     if (Date.now() - started < 6 * 60000) return;
-    const due = duePowerAction(getConfig().general, new Date(), done);
-    if (!due) return;
-    done[due.action] = due.day;
-    console.log(`[power] scheduled ${due.action}`);
     try {
+      const due = duePowerAction(getConfig().general, new Date(), done);
+      if (!due) return;
+      done[due.action] = due.day;
+      console.log(`[power] scheduled ${due.action}`);
       await power(due.action);
     } catch (err) {
       console.warn(`[power] ${err.message}`);

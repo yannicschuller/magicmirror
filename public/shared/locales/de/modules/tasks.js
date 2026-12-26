@@ -41,6 +41,7 @@ export default {
   "Overdue tasks": "Überfällige Aufgaben",
   "Overdue tasks show how long ago they were due (\"3 weeks ago\").": "Überfällige Aufgaben zeigen, wie lange sie schon fällig sind („vor 3 Wochen“).",
   "Password (app password)": "Passwort (App-Passwort)",
+  "Repeating task – please tick it off in your to-do app": "Wiederkehrende Aufgabe – bitte in deiner Aufgaben-App abhaken",
   "Show a note if no update for (hours, 0 = never)": "Hinweis zeigen, wenn so lange kein Update kam (Stunden, 0 = nie)",
   "Show due date": "Fälligkeitsdatum anzeigen",
   "Show number of further tasks": "Anzahl weiterer Aufgaben anzeigen",

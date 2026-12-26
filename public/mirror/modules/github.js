@@ -119,7 +119,7 @@ export default function render(el, mod, ctx) {
       return rows.length || d.errors?.overview ? sec('overview', head('star', t('Star history')) + errLine(d, 'overview') + list(rows)) : '';
     }
     const rows = (d.overview || []).map((r) => {
-      const delta = r.delta ? `<span class="gh-delta">+${esc(r.delta)}</span>` : '';
+      const delta = r.delta ? `<span class="gh-delta">${r.delta > 0 ? '+' : '−'}${esc(Math.abs(r.delta))}</span>` : '';
       const stats = [
         stat('star', `${esc(big(r.stars))}${delta}`, t('Stars')),
         stat('fork', esc(big(r.forks)), t('Forks')),

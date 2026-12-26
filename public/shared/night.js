@@ -19,10 +19,9 @@ export function isNight(g, now = new Date()) {
   if (g.nightTrigger === 'sun' && g.location && Number.isFinite(g.location.lat)) {
     const offset = (Number(g.nightOffset) || 0) * 60000;
     const t = now.getTime();
-    // today's sunrise/sunset (noon as reference avoids picking the wrong day around midnight)
-    const noon = new Date(now);
-    noon.setUTCHours(12, 0, 0, 0);
-    const s = sunTimes(noon, g.location.lat, g.location.lon);
+    // sunrise/sunset of the solar day around now (solar midnight to midnight at the location,
+    // whatever the UTC date is)
+    const s = sunTimes(now, g.location.lat, g.location.lon);
     const rise = s.sunrise?.getTime();
     const set = s.sunset?.getTime();
     if (!Number.isFinite(rise) || !Number.isFinite(set)) return false; // polar day/night

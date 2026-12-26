@@ -36,7 +36,11 @@ export function SetupWizard() {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [template, setTemplate] = useState('hall');
-  const [night, setNight] = useState('dim');
+  // the wizard was opened by itself on a new mirror (then dimming is suggested)
+  const [fresh, setFresh] = useState(false);
+  const [picked, setNight] = useState<string | null>(null);
+  const current = !cfg.general.dimEnabled ? 'none' : (cfg.general.nightMode as string);
+  const night = picked ?? (fresh ? 'dim' : current);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -46,10 +50,20 @@ export function SetupWizard() {
     } catch {
       /* storage unavailable */
     }
-    if (!dismissed) api<{ fresh: boolean }>('/setup').then((r) => r.fresh && setOpen(true)).catch(() => {});
+    if (!dismissed) {
+      api<{ fresh: boolean }>('/setup')
+        .then((r) => {
+          if (!r.fresh) return;
+          setFresh(true);
+          setOpen(true);
+        })
+        .catch(() => {});
+    }
     const again = () => {
       setStep(0);
       setTemplate('keep');
+      setFresh(false);
+      setNight(null);
       setOpen(true);
     };
     window.addEventListener(OPEN_SETUP, again);
@@ -68,15 +82,14 @@ export function SetupWizard() {
   const finish = async () => {
     setBusy(true);
     const g = cfg.general;
-    if (!g.timezone) g.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin';
     const tpl = TEMPLATES.find((x) => x.id === template);
     if (tpl && tpl.modules.length) {
       const page = { id: 'home', name: mt('Home'), duration: 45, enabled: true };
       cfg.pages = [page];
       cfg.modules = tpl.modules.map(([type, region, extra], i) => ({ ...defaultModule(type, { region, pages: ['home'], order: i, ...extra }, g.locale), id: `m_${type}` }));
     }
-    if (night === 'none') g.dimEnabled = false;
-    else Object.assign(g, { dimEnabled: true, nightTrigger: 'sun', nightMode: night });
+    // the night settings stay as they are unless something else was picked
+    if (night !== current) Object.assign(g, night === 'none' ? { dimEnabled: false } : { dimEnabled: true, nightTrigger: 'sun', nightMode: night });
     touch();
     await save();
     setBusy(false);
@@ -85,7 +98,7 @@ export function SetupWizard() {
   };
 
   if (!open) return null;
-  const basics = GENERAL_FIELDS.filter((f) => ['name', 'location', 'locale'].includes(f.key));
+  const basics = GENERAL_FIELDS.filter((f) => ['name', 'location', 'timezone', 'locale'].includes(f.key));
   const card = (active: boolean) => cn('flex items-start gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/60', active && 'border-primary bg-primary/10 hover:bg-primary/10');
 
   // portal: the header's backdrop blur would otherwise be the frame of "fixed"

@@ -23,7 +23,8 @@ CHECK="$STATE_DIR/check.json"
 LOG="$STATE_DIR/update.log"
 mkdir -p "$STATE_DIR"
 
-log() { echo "[updater] $(date '+%F %T') $*"; }
+# stderr: stdout belongs to the JSON answers of the HTTP API and of --check
+log() { echo "[updater] $(date '+%F %T') $*" >&2; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Status for the admin panel must answer fast even while Docker is busy pulling on a Pi 3 –
@@ -77,6 +78,15 @@ set_state() { # state phase [error]
 
 
 # ---- check ------------------------------------------------------------------------------
+# true when the registry has another image than the one on this device
+# (sets remote_digest; empty = registry not reachable).
+image_outdated() {
+  image="$(compose config --images 2>/dev/null | grep '/magicmirror:' | head -n1)"
+  local_digest="$(docker image inspect -f '{{join .RepoDigests " "}}' "$image" 2>/dev/null || true)"
+  remote_digest="$(timeout 40 docker buildx imagetools inspect "$image" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
+  [ -n "$remote_digest" ] && ! echo "$local_digest" | grep -q "$remote_digest"
+}
+
 check() {
   version() { jq -r '.version // ""' 2>/dev/null || true; }
   current_version="$(version < package.json)"
@@ -87,17 +97,18 @@ check() {
     latest_version="$(git_ show '@{u}:package.json' 2>/dev/null | version)"
     changes="$(git_ log --format='%h%x09%cI%x09%s' 'HEAD..@{u}' 2>/dev/null | head -n 50 |
       jq -R -s 'split("\n") | map(select(. != "") | split("\t") | {sha: .[0], date: .[1], subject: .[2]})')"
-    jq -n --arg at "$(now)" --arg cur "$current_version" --arg lat "${latest_version:-$current_version}" \
+    # The image of a commit is published some minutes after the commit itself, so an up-to-date
+    # checkout alone does not mean that the newest image is installed.
+    available=false
+    if [ "$changes" = "[]" ] && [ "$UPDATE_MODE" != build ] && image_outdated; then available=true; fi
+    jq -n --arg at "$(now)" --arg cur "$current_version" --arg lat "${latest_version:-$current_version}" --argjson newimage "$available" \
       --arg head "$head" --arg up "$upstream" --argjson changes "$changes" \
       '{ok: true, method: "git", checkedAt: $at, current: {version: $cur, commit: $head}, latest: {version: $lat, commit: $up},
-        available: ($changes | length > 0), changes: $changes}' > "$CHECK"
+        available: (($changes | length > 0) or $newimage), changes: $changes}' > "$CHECK"
   else
     # No git checkout: compare the local image with the registry.
-    image="$(compose config --images 2>/dev/null | grep '/magicmirror:' | head -n1)"
-    local_digest="$(docker image inspect -f '{{join .RepoDigests " "}}' "$image" 2>/dev/null || true)"
-    remote_digest="$(docker buildx imagetools inspect "$image" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
     available=false
-    [ -n "$remote_digest" ] && ! echo "$local_digest" | grep -q "$remote_digest" && available=true
+    if image_outdated; then available=true; fi
     jq -n --arg at "$(now)" --arg cur "$current_version" --argjson avail "$available" --arg remote "$remote_digest" \
       '{ok: ($remote != ""), method: "image", checkedAt: $at, current: {version: $cur}, latest: {version: null},
         available: $avail, changes: [], error: (if $remote == "" then "registry not reachable" else null end)}' > "$CHECK"
@@ -122,9 +133,12 @@ mark_rollback() {
   version_before="$(jq -r '.version // ""' package.json 2>/dev/null || true)"
 }
 
+# sets "changed" (yes/no): did this update change the checkout or an image?
 keep_rollback() {
+  changed=yes
   if [ "$ids_before" = "$(image_ids)" ] && [ "$commit_before" = "$(has_git && git_ rev-parse HEAD 2>/dev/null || true)" ]; then
     # nothing changed – the previous rollback point stays
+    changed=no
     for i in $(compose config --images 2>/dev/null); do docker rmi "$(repo_of "$i"):mm-rollback-new" >/dev/null 2>&1 || true; done
     return 0
   fi
@@ -139,10 +153,8 @@ keep_rollback() {
     '{at: $at, commit: (if $commit == "" then null else $commit end), version: $version}' > "$ROLLBACK.tmp" && mv "$ROLLBACK.tmp" "$ROLLBACK"
 }
 
-rollback() {
-  : > "$LOG"
-  set_state running start
-  [ -f "$ROLLBACK" ] || { log "no earlier version to go back to"; return 1; }
+# Checkout and images back to the rollback point, then start them.
+restore_previous() {
   commit="$(jq -r '.commit // ""' "$ROLLBACK")"
   log "going back to $(jq -r '.version // "?"' "$ROLLBACK")${commit:+ ($(echo "$commit" | cut -c1-7))}"
   if [ -n "$commit" ] && has_git; then
@@ -151,7 +163,8 @@ rollback() {
     git_ reset -q --keep "$commit" || log "checkout could not be reset (local changes?) – images only"
   fi
   set_state running pull
-  services="$(compose config --services | grep -vx "${SELF_SERVICE:-updater}" | tr '\n' ' ')"
+  services="$(other_services)"
+  [ -n "$services" ] || { log "docker-compose.yml or .env is not valid (see docker compose config)"; return 1; }
   # the updater keeps its own (newer) version
   self_image="$(compose config --images "${SELF_SERVICE:-updater}" 2>/dev/null | head -n1)"
   for i in $(compose config --images 2>/dev/null); do
@@ -160,13 +173,42 @@ rollback() {
     if docker image inspect "$r:mm-rollback" >/dev/null 2>&1; then docker tag "$r:mm-rollback" "$i" || true; fi
   done
   set_state running restart
-  # shellcheck disable=SC2086
-  compose up -d --no-build $services
+  start_services
+}
+
+rollback() {
+  : > "$LOG"
+  set_state running start
+  [ -f "$ROLLBACK" ] || { log "no earlier version to go back to"; return 1; }
+  restore_previous || { log "going back failed – the containers could not be started"; return 1; }
   # no automatic update would bring the broken version straight back
   mkdir -p "$(dirname "$HOLD")" && now > "$HOLD"
   rm -f "$CHECK"
   log "done – automatic updates are paused until the next manual update"
   set_state "done" "done"
+}
+
+# "if ! update" switches "set -e" off inside these functions (POSIX), so every step that can
+# fail is checked by hand.
+other_services() { compose config --services | grep -vx "${SELF_SERVICE:-updater}" | tr '\n' ' '; }
+# Recreates only containers whose image or configuration changed; a second try for
+# short-lived problems (Docker busy, port still in use).
+start_services() {
+  # shellcheck disable=SC2086
+  compose up -d --no-build $services && return 0
+  log "containers could not be started – trying again"
+  sleep 10
+  # shellcheck disable=SC2086
+  compose up -d --no-build $services
+}
+
+# The update could not be installed and no container was touched: put the checkout back, so it
+# matches the running version and the update is offered again. Keeps local changes.
+undo_checkout() {
+  if [ -n "$commit_before" ] && [ "$commit_before" != "$(git_ rev-parse HEAD 2>/dev/null || true)" ]; then
+    git_ reset -q --keep "$commit_before" || log "checkout could not be reset"
+  fi
+  keep_rollback
 }
 
 update() {
@@ -185,25 +227,51 @@ update() {
     fi
   fi
 
-  services="$(compose config --services | grep -vx "${SELF_SERVICE:-updater}" | tr '\n' ' ')"
+  services="$(other_services)"
+  if [ -z "$services" ]; then
+    undo_checkout
+    log "update failed: docker-compose.yml or .env is not valid (see docker compose config)"
+    return 1
+  fi
+  pulled=yes
   if [ "$UPDATE_MODE" = build ]; then
     set_state running build
     # shellcheck disable=SC2086
-    compose build --pull $services
+    if ! compose build --pull $services; then
+      undo_checkout
+      log "update failed: the images could not be built – the previous version keeps running"
+      return 1
+    fi
   else
     set_state running pull
     # shellcheck disable=SC2086
-    compose pull --ignore-pull-failures $services
+    compose pull --ignore-pull-failures $services || pulled=no
+    # failures of other images are ignored, but without the mirror's own there is no update
+    compose pull -q magicmirror || pulled=no
   fi
-  # Recreates only containers whose image or configuration changed.
   set_state running restart
-  # shellcheck disable=SC2086
-  compose up -d --no-build $services
+  if ! start_services; then
+    keep_rollback
+    # do not leave the mirror (and with it the admin panel) switched off
+    if [ "$changed" = yes ]; then
+      log "the new version does not start – going back to the previous one"
+      if restore_previous; then
+        log "update failed: the new version did not start – the previous version is running again"
+        return 1
+      fi
+    fi
+    log "update failed: the containers could not be started"
+    return 1
+  fi
   set_state running cleanup
   keep_rollback
   self_update
-  docker image prune -f >/dev/null
+  docker image prune -f >/dev/null || true
   rm -f "$CHECK"
+  if [ "$pulled" = no ]; then
+    log "update failed: not all new images could be downloaded – the current ones keep running"
+    return 1
+  fi
   log "done"
   set_state "done" "done"
 }
@@ -263,7 +331,7 @@ run_update() {
   trap 'rm -rf "$LOCK"' EXIT
   if ! "$job" >> "$LOG" 2>&1; then
     set_state error failed "$(tail -n 1 "$LOG")"
-    log "$job failed" >> "$LOG"
+    log "$job failed" 2>> "$LOG"
   fi
   cat "$LOG"
 }
@@ -297,7 +365,14 @@ backup_copy() {
     out="$(docker run --rm --privileged -v /dev:/dev -v "$HOST_DIR/data/backups:/src:ro" -e FILE="$file" -e KEEP="$keep" -e DEST=/mnt/usb/magicmirror-backups \
       --entrypoint sh "$image" -c '
         dev="$(blkid -L MMBACKUP 2>/dev/null || true)"
-        [ -n "$dev" ] || dev="$(for d in /dev/sd[a-z][0-9]; do [ -b "$d" ] && echo "$d" && break; done)"
+        # otherwise the first stick – but never the disk this system runs from (USB SSD)
+        sys="$(readlink -f "/sys/dev/block/$(awk "\$5 == \"/src\" {print \$3}" /proc/self/mountinfo)")"
+        [ -n "$dev" ] || for d in /dev/sd[a-z][0-9]; do
+          [ -b "$d" ] || continue
+          disk="${d#/dev/}"; case "$sys/" in */"${disk%?}"/*) continue ;; esac
+          case "$(blkid -s LABEL -o value "$d" 2>/dev/null)" in bootfs|rootfs) continue ;; esac
+          dev="$d"; break
+        done
         [ -n "$dev" ] || { echo "no USB stick found"; exit 3; }
         mkdir -p /mnt/usb && mount "$dev" /mnt/usb || { echo "could not mount $dev"; exit 4; }
         '"$copy"'; rc=$?; umount /mnt/usb; exit $rc' 2>&1)" || { jq -n --arg e "USB: ${out:-failed}" '{ok: false, error: $e}'; return 0; }
@@ -374,14 +449,18 @@ serve
 log "HTTP API on :8099 · mode: $UPDATE_MODE · git: $UPDATE_GIT · schedule: $UPDATE_TIME · on boot: $UPDATE_ON_BOOT"
 
 # ---- update after the host started ---------------------------------------------------------
-# Only once per boot of the host (its boot time is the same inside the container), not after
+# Only once per boot of the host (its boot id is the same inside the container), not after
 # a mere restart of this container – e.g. when the updater replaced itself. The marker lives
 # in the project's data directory so it survives that.
 BOOT_MARK=/project/data/.updater-boot
 boot_update() {
-  boot="$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)"
+  # not the boot time: it changes when the clock is set after the start (a Pi has no RTC)
+  boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
   [ -n "$boot" ] || return 0
-  [ "$(cat "$BOOT_MARK" 2>/dev/null)" = "$boot" ] && return 0
+  mark="$(cat "$BOOT_MARK" 2>/dev/null || true)"
+  [ "$mark" = "$boot" ] && return 0
+  # marker of an older version (boot time): this start has been handled already
+  if [ -n "$mark" ] && [ "$mark" = "$(awk '/^btime/ {print $2}' /proc/stat)" ]; then echo "$boot" > "$BOOT_MARK"; return 0; fi
   # Let the mirror come up first and wait for the network (Wi-Fi can take a while).
   sleep "${UPDATE_BOOT_DELAY:-90}"
   tries=0

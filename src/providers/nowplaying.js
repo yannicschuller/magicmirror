@@ -102,7 +102,8 @@ export function fromSpotify(j) {
     device: j.device?.name || '',
     duration: it.duration_ms ? it.duration_ms / 1000 : null,
     position: Number.isFinite(j.progress_ms) ? j.progress_ms / 1000 : null,
-    positionAt: new Date(j.timestamp && Math.abs(Date.now() - j.timestamp) < 60000 ? j.timestamp : Date.now()).toISOString(),
+    // progress_ms is the position now; Spotify's "timestamp" is the last play/pause/skip
+    positionAt: new Date().toISOString(),
     cover: (it.album?.images || it.images || []).sort((a, b) => Math.abs((a.width || 300) - 300) - Math.abs((b.width || 300) - 300))[0]?.url || null,
   };
 }

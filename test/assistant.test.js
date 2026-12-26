@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runAssistant, runTool, TOOLS, SYSTEM, costOf } from '../src/assistant.js';
-import { defaultConfig, MODULE_TYPES } from '../public/shared/modules.js';
+import { defaultConfig, MODULE_TYPES, placementOn } from '../public/shared/modules.js';
 
 const cfg = () => {
   const c = defaultConfig('de-DE');
@@ -198,4 +198,69 @@ test('changing a list keeps the secret values of its entries', async () => {
   assert.equal(a.url, 'https://secret/b.ics');
   assert.equal(a.color, '#0000ff');
   assert.equal(b.url, 'https://secret/a.ics');
+});
+
+test('changing a list: a new entry never gets the secret of another one, equal names keep theirs', async () => {
+  const work = cfg();
+  const cam = work.modules.find((m) => m.type === 'camera');
+  const set = async (streams) => {
+    await runTool('update_module', { id: cam.id, settings: { streams } }, work);
+    return cam.settings.streams.map((s) => s.url);
+  };
+  cam.settings.streams = [{ name: 'Door', url: 'rtsp://door', enabled: true }];
+  assert.deepEqual(await set([{ name: 'Garden' }, { name: 'Door' }]), ['', 'rtsp://door']);
+  cam.settings.streams = [{ name: 'Cam', url: 'rtsp://1', enabled: true }, { name: 'Cam', url: 'rtsp://2', enabled: true }];
+  assert.deepEqual(await set([{ name: 'Cam' }, { name: 'Cam', enabled: false }]), ['rtsp://1', 'rtsp://2']);
+  assert.deepEqual(await set([{ name: 'Cam' }, { name: 'Renamed' }]), ['rtsp://1', 'rtsp://2']);
+});
+
+test('size and order also apply where the module has its own place on a page', async () => {
+  const work = cfg();
+  const m = work.modules[0];
+  const page = work.pages[0].id;
+  m.placements = { [page]: { region: 'middle_left', order: 0, width: 'full', height: 'auto' } };
+  await runTool('update_module', { id: m.id, height: 'fill', width: 'half', order: 3 }, work);
+  assert.deepEqual(placementOn(m, page), { region: 'middle_left', order: 3, width: 'half', height: 'fill' });
+});
+
+test('duplicate_page: modules on every page keep their place on the copy', async () => {
+  const work = cfg();
+  const src = work.pages[0].id;
+  const clock = work.modules.find((m) => m.pages.includes('*'));
+  clock.placements = { [src]: { region: 'bottom_bar', order: 2, width: 'half', height: 'auto' } };
+  const { result } = await runTool('duplicate_page', { id: src, name: 'Copy' }, work);
+  assert.deepEqual(placementOn(clock, result.id), placementOn(clock, src));
+});
+
+test('an unknown time zone is reported back', async () => {
+  const work = cfg();
+  const { result } = await runTool('update_general_settings', { settings: { timezone: 'Mars/Base' } }, work);
+  assert.match(result.ignoredSettings[0], /time zone/);
+  assert.equal(work.general.timezone, 'Europe/Berlin');
+});
+
+// Every tool call must be answered in the very next message, or the API refuses the whole session.
+function assertValidSession(messages) {
+  messages.forEach((m, i) => {
+    assert.ok(m.content.length, 'no empty message');
+    const ids = m.role === 'assistant' ? m.content.filter((b) => b.type === 'tool_use').map((b) => b.id) : [];
+    if (ids.length) assert.deepEqual(messages[i + 1].content.map((b) => b.tool_use_id), ids);
+  });
+}
+const done = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] };
+
+test('the session stays valid after a cut-off answer, a refusal and too many steps', async () => {
+  const steps = Array.from({ length: 30 }, (_, i) => ({ stop_reason: 'tool_use', content: [toolUse(`s${i}`, 'get_layout', {})] }));
+  for (const first of [
+    [{ stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Hm' }, toolUse('a', 'add_page', { name: 'x' }), toolUse('b', 'add_module', {})] }],
+    [{ stop_reason: 'refusal', content: [] }],
+    steps,
+  ]) {
+    const client = fakeClient([...first, done]);
+    const a = await runAssistant({ config: cfg(), text: 'one', client });
+    assert.equal(a.config, null, 'cut-off calls are not run');
+    const b = await runAssistant({ config: cfg(), sessionId: a.sessionId, text: 'two', client });
+    assert.equal(b.reply, 'ok');
+    assertValidSession(client.requests.at(-1).messages);
+  }
 });

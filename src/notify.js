@@ -35,22 +35,23 @@ export function fromNtfy(m) {
   return { title: m.title || '', message: m.message || '', level, icon };
 }
 
-let ntfy = null; // { url, abort }
+let ntfy = null; // { url, token, abort }
 
 // Subscribes to an ntfy topic (https://ntfy.sh/<topic> or your own server) and calls `onMessage`.
 export function syncNtfy(general, onMessage) {
   const url = String(general.ntfyTopicUrl || '').trim().replace(/\/+$/, '');
-  if (ntfy?.url === url) return;
+  const token = String(general.ntfyToken || '');
+  if (ntfy?.url === url && ntfy.token === token) return;
   ntfy?.abort.abort();
   ntfy = null;
   if (!/^https?:\/\/[^/]+\/[\w-]+$/.test(url)) return;
   const abort = new AbortController();
-  ntfy = { url, abort };
+  ntfy = { url, token, abort };
   let delay = 5000;
   const connect = async () => {
     while (!abort.signal.aborted) {
       try {
-        const headers = general.ntfyToken ? { Authorization: `Bearer ${general.ntfyToken}` } : {};
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
         const res = await fetch(`${url}/json`, { headers, signal: abort.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         delay = 5000;

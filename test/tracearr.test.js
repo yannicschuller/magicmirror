@@ -94,3 +94,12 @@ test('schema, renderer and error strings have German translations', () => {
   }
   for (const id of ids) assert.ok(de[id], `missing German: ${id}`);
 });
+
+test('a module without statistics does not hide them in another one; streams are fetched once', async () => {
+  await withApi(async (calls) => {
+    const s = settings({ token: 'trr_pub_shared' });
+    assert.equal((await provider({ ...s, showStats: false }, CFG, { id: 'a' })).today, null);
+    assert.ok((await provider({ ...s, showStats: true }, CFG, { id: 'b' })).today);
+    assert.equal(calls.length, 2);
+  });
+});

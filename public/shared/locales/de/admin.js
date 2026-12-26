@@ -250,4 +250,13 @@ export default {
   "This proposal changes nothing.": "Dieser Vorschlag ändert nichts.",
   "Describe what the mirror should show – the assistant proposes pages, modules and settings, shows you exactly what would change, and you decide.": "Beschreib, was der Spiegel zeigen soll – der Assistent schlägt Seiten, Module und Einstellungen vor, zeigt dir genau, was sich ändern würde, und du entscheidest.",
   "Make a copy of my first page for the weekend, without the departures": "Eine Kopie meiner ersten Seite fürs Wochenende, ohne die Abfahrten",
+  "Applied": "Übernommen",
+  "Area on page \"{name}\"": "Bereich auf der Seite „{name}“",
+  "Changed elsewhere": "Woanders geändert",
+  "The configuration was saved in another window or on another device since you opened it here. Load that state (your unsaved changes are lost) or overwrite it with yours? The overwritten state stays in the history.": "Die Konfiguration wurde in einem anderen Fenster oder auf einem anderen Gerät gespeichert, seit du sie hier geöffnet hast. Den anderen Stand laden (deine ungespeicherten Änderungen gehen verloren) oder ihn mit deinem überschreiben? Der überschriebene Stand bleibt im Verlauf.",
+  "Load the other state": "Anderen Stand laden",
+  "Overwrite": "Überschreiben",
+  "Undo the proposal?": "Vorschlag rückgängig machen?",
+  "Pages, modules or settings were changed since the proposal was applied. Undoing goes back to the state before it – those later changes are lost as well.": "Seit der Übernahme wurden Seiten, Module oder Einstellungen geändert. Rückgängig stellt den Stand davor wieder her – auch diese späteren Änderungen gehen verloren.",
+  "Unknown module type": "Unbekannter Modultyp",
 };

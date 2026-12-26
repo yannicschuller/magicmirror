@@ -533,3 +533,38 @@ test('activity: repeated events in a row are grouped', async () => {
   assert.equal(out[0].n, 3);
   assert.deepEqual(out[1].actors, ['x', 'y']);
 });
+
+test('304 answers: each branch, pre-release setting and name keeps its own result', async () => {
+  const run = (id, head_branch, conclusion) => ({ id, workflow_id: 1, name: 'CI', status: 'completed', conclusion, head_branch, created_at: '2026-10-31T08:00:00Z', updated_at: '2026-10-31T08:05:00Z' });
+  const rel = [{ tag_name: 'v2-beta', prerelease: true, published_at: '2026-10-30T00:00:00Z' }, { tag_name: 'v1', published_at: '2026-10-01T00:00:00Z' }];
+  const mock = async (url, o) => {
+    if (o.headers['If-None-Match']) return new Response(null, { status: 304 });
+    const body = url.includes('/runs') ? { workflow_runs: [run(1, 'main', 'success'), run(2, 'dev', 'failure')] } : url.includes('/releases') ? rel : { full_name: 'o/r', default_branch: 'main', stargazers_count: 1 };
+    return new Response(JSON.stringify(body), { headers: { etag: '"1"' } });
+  };
+  const go = (branch, prereleases) => provider(settings({ repos: [{ repo: 'o/r', branch }], prereleases, showStarHistory: false, showOverview: false }), CFG, { id: 'v' }, { api: 'http://variants.test', dataFile: tmpFile(), now: NOW, fetch: mock });
+  const a = await go('main', false);
+  assert.deepEqual([a.builds[0].status, a.failedBuilds, a.releases[0].tag], ['success', 0, 'v1']);
+  const b = await go('dev', true);
+  assert.deepEqual([b.builds[0].status, b.failedBuilds, b.releases[0].tag], ['failure', 1, 'v2-beta']);
+});
+
+test('releases: only betas lately → one more request for the latest stable one', async () => {
+  const paths = [];
+  const mock = async (url) => {
+    const p = new URL(url).pathname;
+    paths.push(p);
+    if (p === '/repos/o/none/releases/latest') return new Response('{}', { status: 404 });
+    if (p.endsWith('/releases/latest')) return new Response(JSON.stringify({ tag_name: '2026.10.4', published_at: '2026-10-20T00:00:00Z' }));
+    return new Response(JSON.stringify(p.includes('empty') ? [] : [{ tag_name: 'b1', prerelease: true, published_at: '2026-10-30T00:00:00Z' }]));
+  };
+  const d = await provider(settings({ followed: [{ repo: 'o/core' }, { repo: 'o/none' }, { repo: 'o/empty' }] }), CFG, { id: 'b' }, { api: 'http://betas.test', dataFile: tmpFile(), now: NOW, fetch: mock });
+  assert.deepEqual(d.releases.map((r) => [r.repo, r.tag]), [['core', '2026.10.4']]);
+  assert.equal(d.errors, undefined);
+  assert.equal(paths.filter((p) => p.endsWith('/latest')).length, 2, 'not for a repository without releases');
+});
+
+test('renderer: lost stars have a minus sign', () => {
+  const src = fs.readFileSync(new URL('../public/mirror/modules/github.js', import.meta.url), 'utf8');
+  assert.match(src, /r\.delta > 0 \? '\+' : '−'/);
+});

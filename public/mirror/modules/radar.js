@@ -59,8 +59,10 @@ export default function render(el, mod, ctx, region) {
 
   let data = null;
   let pictures = []; // ImageData per frame
+  let labels = []; // its time
   let frame = 0;
   let hold = 0;
+  let sumMinute = 0;
   let map = null;
   let boundsKey = '';
   let resizeObs = null;
@@ -127,6 +129,7 @@ export default function render(el, mod, ctx, region) {
     const n = d.size;
     canvas.width = n;
     canvas.height = n;
+    labels = d.frames.map((f) => ctx.fmt.time(new Date(f.t)));
     pictures = d.frames.map((f) => {
       const levels = unrle(f.d, n * n);
       const img = c2d.createImageData(n, n);
@@ -147,8 +150,8 @@ export default function render(el, mod, ctx, region) {
     c2d.putImageData(pictures[frame], 0, 0);
     if (clockEl) {
       // fixed-width digits, so only a changed tag can move anything
-      clockEl.textContent = ctx.fmt.time(new Date(f.t));
-      const tag = frame === nowIndex() ? t('now') : f.fc ? t('Forecast') : '';
+      clockEl.textContent = labels[frame];
+      const tag = frame === nowIndex() ? (data.stale ? '' : t('now')) : f.fc ? t('Forecast') : '';
       if (tagEl.textContent !== tag) {
         tagEl.textContent = tag;
         tagEl.className = `rd-tag${f.fc ? ' fc' : ''}${frame === nowIndex() ? ' now' : ''}`;
@@ -163,7 +166,9 @@ export default function render(el, mod, ctx, region) {
     const r = data.summary || { kind: 'none' };
     const fcMin = Number(s.forecastMinutes ?? 120);
     let text;
-    if (r.kind === 'none') text = fcMin >= 120 ? t('No rain in the next 2 hours') : fcMin > 0 ? t('No rain in the next hour') : t('No rain right now');
+    // measured more than 30 min ago: say so instead of "no rain" (nothing newer to go by)
+    if (data.stale) text = t('Last update: {when}', { when: ctx.fmt.time(new Date(data.measuredAt)) });
+    else if (r.kind === 'none') text = fcMin >= 120 ? t('No rain in the next 2 hours') : fcMin > 0 ? t('No rain in the next hour') : t('No rain right now');
     else if (r.kind === 'continues') text = fcMin >= 120 ? t('Rain for the next 2 hours') : fcMin > 0 ? t('Rain for the next hour') : t('Raining right now');
     else {
       const mins = Math.round((Date.parse(r.at) - Date.now()) / 60000);
@@ -171,12 +176,12 @@ export default function render(el, mod, ctx, region) {
       text = r.kind === 'starts' ? t('Rain from {time}', { time: at }) : t('Rain stops around {time}', { time: at });
       if (mins > 0) text += ` · ${t('in {n} min', { n: mins })}`;
     }
-    if (r.intensity && r.intensity !== 'light' && r.kind !== 'stops' && r.kind !== 'none') text += ` (${t(r.intensity)})`;
+    if (!data.stale && r.intensity && r.intensity !== 'light' && r.kind !== 'stops' && r.kind !== 'none') text += ` (${t(r.intensity)})`;
     const html = `<span class="rd-ico">${icons.umbrella}</span><span>${esc(text)}</span>`;
     if (sumEl.dataset.html !== html) {
       sumEl.dataset.html = html;
       sumEl.innerHTML = html;
-      sumEl.className = `rd-sum kind-${r.kind}`;
+      sumEl.className = `rd-sum kind-${data.stale ? 'none' : r.kind}`;
     }
   }
 
@@ -202,7 +207,9 @@ export default function render(el, mod, ctx, region) {
       draw();
     },
     show: () => {
-      if (map) relayout();
+      // same size as before (a page coming back): the map is still right
+      const size = map?.getSize();
+      if (map && (size.x !== mapEl.clientWidth || size.y !== mapEl.clientHeight)) relayout();
       draw();
     },
     tick() {
@@ -215,7 +222,12 @@ export default function render(el, mod, ctx, region) {
           paint();
         }
       }
-      summary();
+      // the text only counts minutes – no need to format it with every picture
+      const minute = Math.floor(Date.now() / 60000);
+      if (minute !== sumMinute) {
+        sumMinute = minute;
+        summary();
+      }
     },
     tickEvery: animate ? SPEED[s.speed] || SPEED.normal : 30000,
     destroy() {

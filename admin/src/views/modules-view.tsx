@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -17,8 +18,8 @@ import { CONDITIONS as CONDITIONS_JS } from '../../../public/shared/conditions.j
 const CONDITIONS = CONDITIONS_JS as Record<string, { label: string } | undefined>;
 import { CheckChip, FieldsForm, OptionSelect, noPlus } from '@/components/fields';
 import { clone, errorMessage } from '@/lib/api';
-import { duplicateGroups, mergeDuplicates, moduleName, onPage, pagesSummary, placement, regionLabel, typeLabel } from '@/lib/helpers';
-import { MODULE_TYPES, defaultModule, uid, type Module, type Values } from '@/lib/shared';
+import { duplicateGroups, mergeDuplicates, moduleName, moveToRegion, onPage, pagesSummary, placement, regionLabel, typeLabel } from '@/lib/helpers';
+import { MODULE_TYPES, REGIONS, defaultModule, uid, type Module, type Values } from '@/lib/shared';
 import { useStore } from '@/lib/store';
 import { useHealth } from '@/lib/health';
 
@@ -279,19 +280,38 @@ function ModuleEditor({ m }: { m: Module }) {
                   const pl = placement(m, p.id);
                   const size = [pl.width === 'half' ? t('half width') : '', pl.height === 'fill' ? t('as much space as possible') : ''].filter(Boolean).join(' · ');
                   return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
-                      onClick={() => {
-                        setPage(p.id);
-                        setView('layout');
-                      }}
-                    >
-                      <b className="font-medium">{p.name}</b>
-                      <span className="text-muted-foreground">{regionLabel(pl.region, t)}{size ? ` · ${size}` : ''}</span>
-                      <ChevronRight className="ml-auto size-3.5 text-muted-foreground" />
-                    </button>
+                    <div key={p.id} className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="flex min-w-40 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
+                        onClick={() => {
+                          setPage(p.id);
+                          setView('layout');
+                        }}
+                      >
+                        <b className="font-medium">{p.name}</b>
+                        <span className="text-muted-foreground">{size}</span>
+                        <ChevronRight className="ml-auto size-3.5 text-muted-foreground" />
+                      </button>
+                      <Select
+                        value={pl.region}
+                        onValueChange={(region) => {
+                          moveToRegion(m, p.id, region, cfg);
+                          touch();
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="w-52" aria-label={t('Area on page "{name}"', { name: p.name })}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent position="popper" className="max-h-80">
+                          {REGIONS.map((r) => (
+                            <SelectItem key={r.id} value={r.id}>
+                              {t(r.label)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   );
                 })}
               </div>
@@ -438,7 +458,7 @@ export function ImportShared() {
       }
       if (r.skipped) toast.warning(t('{n} module(s) of an unknown type were skipped.', { n: r.skipped }));
     } catch (err) {
-      toast.error(errorMessage(err));
+      toast.error(t(errorMessage(err)));
     } finally {
       if (input.current) input.current.value = '';
     }

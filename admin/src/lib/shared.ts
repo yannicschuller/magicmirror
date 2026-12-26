@@ -117,6 +117,9 @@ export const defaultModule = modules.defaultModule as unknown as (
   locale?: string,
 ) => Module;
 export const applyDefaults = modules.applyDefaults as unknown as (fields: Field[], values?: Values, t?: Translate) => Values;
+export const validTimezone = modules.validTimezone as unknown as (tz: unknown) => boolean;
+/** URL name of a mirror as the server stores it ("Bad oben" → "bad-oben") */
+export const displayId = modules.displayId as unknown as (d: { id?: string; name?: string }) => string;
 export const uid = modules.uid as unknown as (prefix?: string) => string;
 
 export const LANGUAGES = i18n.LANGUAGES as unknown as Option[];

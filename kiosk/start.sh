@@ -35,6 +35,7 @@ run_cog() {
 run_chromium() {
   rm -f /run/seatd.sock
   seatd -u kiosk -l error &
+  seatd_pid=$!
   while [ ! -S /run/seatd.sock ]; do sleep 0.2; done
   # shellcheck disable=SC2086 # KIOSK_FLAGS is intentionally split into arguments
   as_kiosk env LIBSEAT_BACKEND=seatd cage -d -s -- chromium --kiosk --ozone-platform=wayland \
@@ -44,7 +45,7 @@ run_chromium() {
     --password-store=basic --user-data-dir=/tmp/chromium --disk-cache-dir=/tmp/chromium-cache \
     --disk-cache-size=33554432 --renderer-process-limit=2 --overscroll-history-navigation=0 \
     --disable-pinch --hide-scrollbars ${KIOSK_FLAGS:-} "$URL"
-  kill %1 2>/dev/null || true
+  kill "$seatd_pid" 2>/dev/null || true
   rm -rf /tmp/chromium/Singleton*
 }
 

@@ -78,15 +78,20 @@ export const f1 = (el, mod, ctx) => {
     return html;
   };
 
+  // "● LIVE", "in 2 h 5 min" or nothing once the session is over (the next server update
+  // brings the following one)
+  const cdText = (ms, live) => (live ? '● LIVE' : ms > 0 ? t('in {time}', { time: countdown(ms) }) : '');
+
   const renderCompact = (d, next, ms, live) => {
     const l = d.live;
+    const cd = cdText(ms, live);
     let second;
     if (l?.status === 'live' && l.rows?.length) {
       const lead = l.rows[0];
       const p2 = l.rows[1];
       second = `<span class="f1-live-dot">●</span> ${esc(l.label)}${l.lap ? ` · ${t('Lap {n}', { n: l.lap })}` : ''} · P1 ${bar(lead.color || teamColor(lead.team))}<b>${esc(lead.code)}</b>${p2 ? ` <span class="dim">· ${esc(p2.code)} ${esc(p2.interval || p2.gap || '')}</span>` : ''}`;
     } else {
-      second = `${esc(next.label)} <span class="dim">${esc(when(next))}</span> · <span class="f1-cd-value${live ? ' live' : ''}">${live ? '● LIVE' : t('in {time}', { time: countdown(ms) })}</span>`;
+      second = `${esc(next.label)} <span class="dim">${esc(when(next))}</span>${cd ? ` · <span class="f1-cd-value${live ? ' live' : ''}">${cd}</span>` : ''}`;
     }
     return `<div class="f1 f1-compact"><div class="f1-c1"><span class="dim small">R${d.round}</span> <span class="f1-c-name">${esc(d.raceName)}</span> <span class="dim small">${esc(d.locality)}</span></div><div class="f1-c2">${second}</div></div>`;
   };
@@ -101,7 +106,8 @@ export const f1 = (el, mod, ctx) => {
     const now = Date.now();
     const next = d.nextSession;
     const ms = new Date(next.start) - now;
-    const live = ms <= 0 && ms > -2 * 3600 * 1000;
+    // like the server: the race weekend stays for 3 h after the start of the race
+    const live = ms <= 0 && ms > -(next.key === 'Race' ? 3 : 2) * 3600 * 1000;
     if (compact) {
       el.innerHTML = renderCompact(d, next, ms, live);
       return;
@@ -121,8 +127,8 @@ export const f1 = (el, mod, ctx) => {
       const info = infoLines(d, false);
       if (info) html += `<div class="f1-track-facts f1-info dim small">${info}</div>`;
     }
-    if (s.showCountdown) {
-      html += `<div class="f1-countdown${live ? ' live' : ''}"><span class="f1-cd-label">${esc(next.label)}</span><span class="f1-cd-value">${live ? '● LIVE' : t('in {time}', { time: countdown(ms) })}</span></div>`;
+    if (s.showCountdown && (live || ms > 0)) {
+      html += `<div class="f1-countdown${live ? ' live' : ''}"><span class="f1-cd-label">${esc(next.label)}</span><span class="f1-cd-value">${cdText(ms, live)}</span></div>`;
     }
     html += liveBlock(d);
     if (s.showSessions) {

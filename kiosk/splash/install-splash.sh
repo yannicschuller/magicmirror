@@ -60,6 +60,8 @@ cat > /usr/local/bin/mm-splash <<SCRIPT
 msg() { plymouth message --text="\$1" 2>/dev/null || true; }
 done_() { plymouth quit --retain-splash 2>/dev/null || true; exit 0; }
 trap done_ EXIT
+# systemd stops this script after TimeoutStartSec; sh does not run the EXIT trap for signals
+trap 'exit 0' TERM INT
 plymouth --ping 2>/dev/null || exit 0
 msg "$T_DOCKER"
 for i in \$(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done

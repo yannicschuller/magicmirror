@@ -1,9 +1,9 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import compression from 'compression';
 import { VERSION, BUILD } from './version.js';
 import { systemInfo } from './system.js';
 import { getDisplay, setDisplayOverride, sensorsChanged } from './display.js';
@@ -21,7 +21,7 @@ import { loadConfig, getConfig, saveConfig, onConfigChange, listHistory, readHis
 import { setupAuth, requireAdmin, changePassword, oidcEnabled, localEnabled } from './auth.js';
 import { sseHandler, broadcast, clientCount } from './events.js';
 import { mountGo2rtc, syncStreams, streamName, go2rtcStatus } from './go2rtc.js';
-import { cached, fetchJson } from './util.js';
+import { cached, fetchJson, withFreshness } from './util.js';
 import { MODULE_TYPES, publicConfig, defaultConfig, normalizeConfig } from '../public/shared/modules.js';
 import { weather, weatherHints, ambientWeather } from './providers/weather.js';
 import { provider as news } from './providers/news.js';
@@ -37,7 +37,6 @@ import { provider as energy } from './providers/energy.js';
 import { provider as nowplaying, coverFor, spotifyStart, spotifyFinish } from './providers/nowplaying.js';
 import { provider as status } from './providers/status.js';
 import { provider as bikes } from './providers/bikes.js';
-import { provider as nightsky } from './providers/nightsky.js';
 import { provider as pistatus } from './providers/pistatus.js';
 import { provider as network } from './providers/network.js';
 import { provider as github } from './providers/github.js';
@@ -68,7 +67,8 @@ const providers = {
   nowplaying,
   status,
   bikes,
-  nightsky,
+  // its orbit and star libraries are loaded with the first request
+  nightsky: async (...args) => (await import('./providers/nightsky.js')).provider(...args),
   pistatus,
   network,
   github,
@@ -95,8 +95,16 @@ if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 
 
 // Power-saving mode: compressed responses (less to transfer and parse on a slow network/SD).
 // Not for the live event stream – compression would hold its messages back.
-const compress = compression({ filter: (req, res) => !req.path.startsWith('/api/events') && !req.path.startsWith('/go2rtc') && compression.filter(req, res) });
-app.use((req, res, next) => (getConfig()?.general?.ecoMode ? compress(req, res, next) : next()));
+// Nor for module data: small, asked for all the time, and mostly by the browser on the same Pi.
+let compress = null;
+function compressed(req, res, next) {
+  if (!compress) {
+    const compression = createRequire(import.meta.url)('compression');
+    compress = compression({ filter: (rq, rs) => !/^\/(api\/(events|module)|go2rtc)/.test(rq.path) && compression.filter(rq, rs) });
+  }
+  compress(req, res, next);
+}
+app.use((req, res, next) => (getConfig()?.general?.ecoMode ? compressed(req, res, next) : next()));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, version: VERSION, commit: BUILD.shortCommit, clients: clientCount(), oidc: oidcEnabled, localLogin: localEnabled, go2rtc: go2rtcStatus() }));
 
@@ -145,6 +153,14 @@ app.get('/api/ambient', async (req, res) => {
 app.get('/api/config', (req, res) => res.set('Cache-Control', 'no-store').json(publicConfig(getConfig())));
 app.get('/api/events', sseHandler);
 
+// Module data with a tag of its content. A mirror that already has exactly this data (?tag=…)
+// gets a short "unchanged" – most polls change nothing, and radar or calendar data is large.
+function sendData(req, res, meta, json) {
+  const tag = createHash('sha1').update(json).digest('hex').slice(0, 16);
+  const head = JSON.stringify({ ok: true, ...meta, tag, ...(req.query.tag === tag ? { unchanged: true } : {}) });
+  res.set('Cache-Control', 'no-store').type('json').send(req.query.tag === tag ? head : `${head.slice(0, -1)},"data":${json}}`);
+}
+
 app.get('/api/module/:id/data', async (req, res) => {
   const cfg = getConfig();
   const mod = cfg.modules.find((m) => m.id === req.params.id);
@@ -152,18 +168,23 @@ app.get('/api/module/:id/data', async (req, res) => {
   const provider = providers[mod.type];
   if (!provider) return res.json({});
   // the data belongs to these settings – after a change old data is not shown as a fallback
-  const key = createHash('sha1').update(JSON.stringify([mod.type, mod.settings, cfg.general.locale, cfg.general.timezone])).digest('hex').slice(0, 16);
+  const key = createHash('sha1').update(JSON.stringify([mod.type, mod.settings, cfg.general.locale, cfg.general.timezone, cfg.general.location])).digest('hex').slice(0, 16);
   try {
-    const data = await provider(mod.settings, cfg, mod);
-    recordSuccess(mod.id, data);
-    rememberData(mod.id, key, data);
-    res.set('Cache-Control', 'no-store').json({ ok: true, fetchedAt: new Date().toISOString(), data });
+    const { value: data, staleAt, error } = await withFreshness(() => provider(mod.settings, cfg, mod));
+    // the source is down and the provider worked with older data: counts as a failure in the
+    // health report, and the mirror shows the data's age
+    // (not for a short hiccup of a module that asks every few seconds)
+    if (staleAt && Date.now() - staleAt > 10 * 60 * 1000) recordFailure(mod.id, error);
+    else recordSuccess(mod.id, data);
+    const json = JSON.stringify(data ?? null);
+    if (!staleAt) rememberData(mod.id, key, data, json.length);
+    sendData(req, res, { fetchedAt: new Date(staleAt || Date.now()).toISOString(), ...(staleAt ? { stale: true, error } : {}) }, json);
   } catch (err) {
     recordFailure(mod.id, err.message);
     console.warn(`[module ${mod.type}/${mod.id}] ${err.message}`);
     // Offline mode: the last good data, marked as stale (the mirror shows its age).
     const last = lastGood(mod.id, key);
-    if (last) return res.set('Cache-Control', 'no-store').json({ ok: true, stale: true, error: err.message, fetchedAt: new Date(last.at).toISOString(), data: last.data });
+    if (last) return sendData(req, res, { stale: true, error: err.message, fetchedAt: new Date(last.at).toISOString() }, JSON.stringify(last.data ?? null));
     res.status(502).json({ ok: false, error: err.message });
   }
 });
@@ -201,6 +222,8 @@ mountGo2rtc(app, server, getConfig);
 
 // ---- Admin (local login or OIDC) --------------------------------------------
 const admin = express.Router();
+// Express 4 does not wait for async handlers: pass their errors on, or the request hangs.
+const safe = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 admin.use(express.json({ limit: '5mb' }));
 
 admin.get('/me', (req, res) => res.json({ ...req.adminUser, version: VERSION, build: BUILD }));
@@ -208,6 +231,9 @@ admin.post('/password', changePassword);
 admin.get('/config', (req, res) => res.set('Cache-Control', 'no-store').json(getConfig()));
 admin.put('/config', async (req, res) => {
   if (!req.body || !Array.isArray(req.body.modules)) return res.status(400).json({ error: 'Invalid configuration' });
+  // Saved elsewhere in the meantime (second browser, phone): don't silently undo those changes.
+  const current = getConfig().updatedAt;
+  if (req.body.updatedAt && current && req.body.updatedAt !== current && !req.query.force) return res.status(409).json({ error: 'The settings were changed elsewhere in the meantime', conflict: true });
   try {
     res.json(await saveConfig(req.body));
   } catch (err) {
@@ -215,18 +241,18 @@ admin.put('/config', async (req, res) => {
   }
 });
 
-admin.get('/history', async (req, res) => res.json(await listHistory()));
+admin.get('/history', safe(async (req, res) => res.json(await listHistory())));
 // First start: nothing saved yet and still the default modules → the admin offers the setup wizard.
-admin.get('/setup', async (req, res) => {
+admin.get('/setup', safe(async (req, res) => {
   const cfg = getConfig();
   const d = defaultConfig(cfg.general.locale);
   const untouched = cfg.modules.length === d.modules.length && cfg.modules.every((m) => d.modules.some((x) => x.id === m.id));
   res.json({ fresh: untouched && (await listHistory()).length === 0 });
-});
-admin.get('/history/:id', async (req, res) => {
+}));
+admin.get('/history/:id', safe(async (req, res) => {
   const cfg = await readHistory(req.params.id);
   return cfg ? res.json(cfg) : res.status(404).json({ error: 'Not found' });
-});
+}));
 admin.post('/history/:id/restore', async (req, res) => {
   const cfg = await readHistory(req.params.id);
   if (!cfg) return res.status(404).json({ error: 'Not found' });
@@ -270,7 +296,7 @@ admin.get('/geocode', async (req, res) => {
   try {
     // Towns: Open-Meteo. Addresses (contain a digit) or no town found: OpenStreetMap (Nominatim).
     const data = await cached(`geo:${q}`, 86400, () =>
-      fetchJson(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: q, count: '10', language: 'de' })}`),
+      fetchJson(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: q, count: '10', language: langOf(getConfig().general.locale) })}`),
     ).catch(() => ({}));
     const towns = (data.results || []).map((r) => ({ name: r.name, region: [r.admin1, r.country].filter(Boolean).join(', '), lat: r.latitude, lon: r.longitude, timezone: r.timezone }));
     let places = [];
@@ -432,7 +458,7 @@ for (const cmd of ['check', 'run', 'rollback']) {
     }
   });
 }
-admin.get('/system', async (req, res) => res.json(await systemInfo(getConfig())));
+admin.get('/system', safe(async (req, res) => res.json(await systemInfo(getConfig()))));
 admin.get('/status', (req, res) => res.json({ clients: clientCount(), go2rtc: go2rtcStatus(), moduleTypes: Object.keys(MODULE_TYPES) }));
 
 // Shutdown / restart of the host – done by the updater (it has the Docker socket).
@@ -450,8 +476,8 @@ startPowerSchedule(getConfig, power);
 startBackupSchedule(getConfig, updater);
 startSensors(getConfig, sensorsChanged);
 
-admin.get('/backups', async (req, res) => res.json({ list: await listBackups(), status: await backupStatus() }));
-admin.post('/backups/run', async (req, res) => res.json(await runBackup(getConfig, updater)));
+admin.get('/backups', safe(async (req, res) => res.json({ list: await listBackups(), status: await backupStatus() })));
+admin.post('/backups/run', safe(async (req, res) => res.json(await runBackup(getConfig, updater))));
 admin.get('/backups/:name', (req, res) => {
   if (!NAME_RE.test(req.params.name)) return res.status(404).json({ error: 'Not found' });
   res.download(path.join(BACKUP_DIR, req.params.name), req.params.name, (err) => err && !res.headersSent && res.status(404).json({ error: 'Not found' }));
@@ -509,12 +535,19 @@ onConfigChange((cfg) => {
   syncStreams(cfg);
   if (inContainer && !!cfg.general.ecoMode !== startedEco) {
     console.log('[server] power-saving mode changed – restarting to apply the memory limit');
-    setTimeout(() => process.exit(0), 1500).unref();
+    setTimeout(() => {
+      flushLastGood();
+      process.exit(0);
+    }, 1500).unref();
   }
 });
 syncStreams(getConfig());
 setInterval(() => syncStreams(getConfig()), 60000).unref();
 startHaLive(getConfig, broadcast, onConfigChange); // Home Assistant websocket → module refresh events
+
+// A mirror runs unattended for months: a forgotten rejection (a full SD card, a source that
+// answers nonsense) is logged and must not end the server.
+process.on('unhandledRejection', (err) => console.error('[server] unhandled rejection', err));
 
 server.listen(PORT, () => console.log(`[server] Magic Mirror listening on port ${PORT} – mirror: /  admin: /admin`));
 

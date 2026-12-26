@@ -4,6 +4,7 @@
 //     incidents: [{ title, status, since }], updatedAt }
 // with status 'up' | 'degraded' | 'down' | 'maintenance' | 'pending' | 'unknown' and history
 // as a list of those statuses, oldest first.
+import { createHash } from 'node:crypto';
 import { cached, fetchJson } from '../util.js';
 
 const HISTORY = 30;
@@ -128,8 +129,9 @@ export async function provider(settings) {
   if (s.source === 'json') {
     const url = base(s.url);
     if (!url) return { needsSetup: true };
-    const headers = s.authHeader ? { Authorization: String(s.authHeader).trim() } : {};
-    data = fromJson(await cached(`status:json:${url}:${s.authHeader ? 'auth' : ''}`, 45, () => fetchJson(url, { timeout: 10000, headers })));
+    const auth = String(s.authHeader || '').trim();
+    const headers = auth ? { Authorization: auth } : {};
+    data = fromJson(await cached(`status:json:${url}:${auth && createHash('sha1').update(auth).digest('hex').slice(0, 12)}`, 45, () => fetchJson(url, { timeout: 10000, headers })));
   } else if (s.source === 'statuspage') {
     const url = base(s.url).replace(/\/api\/v2\/summary\.json$/, '');
     if (!url) return { needsSetup: true };

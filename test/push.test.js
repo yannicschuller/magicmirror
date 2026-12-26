@@ -80,3 +80,29 @@ test('duplicate reminder lines are merged', () => {
 test('lines that are only a date are ignored', () => {
   assert.deepEqual(parseReminders('Milch\n2026-10-28T09:00:00+01:00\n2026-10-29').map((i) => i.title), ['Milch']);
 });
+
+test('a ticked-off reminder stays hidden until a push no longer has it; the next due date is new', async () => {
+  const { completeTask } = await import('../src/providers/tasks.js');
+  const settings = applyDefaults(MODULE_TYPES.tasks.fields, { source: 'shortcuts', pushToken: 'tick-token', sort: 'source' });
+  const cfg = { general: { locale: 'en-GB', timezone: 'Europe/Berlin' }, modules: [{ id: 'm_tick', type: 'tasks', settings }] };
+  const [mod] = cfg.modules;
+  const app = express();
+  app.use('/api/push', pushRouter(() => cfg));
+  const server = http.createServer(app).listen(0);
+  const push = (body) => fetch(`http://127.0.0.1:${server.address().port}/api/push/tasks`, { method: 'POST', headers: { Authorization: 'Bearer tick-token', 'Content-Type': 'text/plain' }, body });
+  const titles = async () => (await provider(settings, cfg, mod)).items.map((i) => `${i.title} ${i.due || ''}`.trim());
+  try {
+    await push('Pills | 2026-12-26\nMilk');
+    const { items } = await provider(settings, cfg, mod);
+    await Promise.all(items.map((i) => completeTask(settings, mod, i.ref)));
+    assert.deepEqual(await titles(), []);
+    await push('Pills | 2026-12-26\nMilk');
+    assert.deepEqual(await titles(), [], 'still in the list on the phone');
+    await push('Pills | 2026-12-27');
+    assert.deepEqual(await titles(), ['Pills 2026-12-27'], 'the next one shows');
+    await push('Milk');
+    assert.deepEqual(await titles(), ['Milk'], 'added again later');
+  } finally {
+    server.close();
+  }
+});

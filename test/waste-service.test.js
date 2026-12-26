@@ -103,6 +103,12 @@ test('provider: errors from the sidecar end up in errors[], other sources still 
   assert.ok(data.days.length > 0);
 });
 
+test('provider: tells the mirror whether anything is set up', async () => {
+  const none = settings({ service: null, sources: [], manual: [] });
+  assert.equal((await waste(none, cfg)).configured, false);
+  assert.equal((await waste({ ...none, service: { source: 'broken', title: 'B', args: {} } }, cfg)).configured, true);
+});
+
 test('provider: unreachable sidecar gives a clear message', async () => {
   const url = process.env.WASTECOLLECT_URL;
   process.env.WASTECOLLECT_URL = 'http://127.0.0.1:1';

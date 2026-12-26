@@ -4,7 +4,8 @@ GET  /health
 GET  /search?q=<town>&country=de[&limit=40]      municipalities / services
 GET  /source/<source>/params?lang=de[&preset=…]   parameters a source needs
 GET  /source/<source>/options?param=<p>&q=<text>&args=<json>   lookup values for a parameter
-POST /fetch {source, args, days?}                 → {source, entries: [{date, type, icon}]}
+POST /fetch {source, args, days?, past?}                → {source, entries: [{date, type, icon}]}
+        (past = also entries of the last n days, default 0)
 
 Errors are returned as JSON: {"error": "...", "argument": "...", "suggestions": [...]}.
 """
@@ -373,10 +374,11 @@ _cache: dict[str, tuple[float, object]] = {}
 _cache_lock = threading.Lock()
 
 
-def fetch(source: str, args: dict, days: int = 120) -> dict:
+def fetch(source: str, args: dict, days: int = 120, past: int = 0) -> dict:
     mod = load_module(source)
     args = clean_args(mod, args)
     days = max(1, min(int(days or 120), 400))
+    past = max(0, min(int(past or 0), 31))
     key = json.dumps([source, args], sort_keys=True, default=str)
     now = time.time()
     with _cache_lock:
@@ -401,9 +403,9 @@ def fetch(source: str, args: dict, days: int = 120) -> dict:
             _cache[key] = (now + ttl, result)
     if isinstance(result, ApiError):
         raise result
-    today = datetime.date.today().isoformat()
+    first = (datetime.date.today() - datetime.timedelta(days=past)).isoformat()
     last = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
-    entries = [e for e in result if today <= e["date"] <= last]
+    entries = [e for e in result if first <= e["date"] <= last]
     seen, uniq = set(), []
     for e in entries:
         k = (e["date"], e["type"])
@@ -528,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
             args = body.get("args") or {}
             if not isinstance(args, dict):
                 raise ApiError(400, "args must be an object")
-            return fetch(str(body["source"]), args, body.get("days") or 120)
+            return fetch(str(body["source"]), args, body.get("days") or 120, body.get("past") or 0)
 
         self._handle(go)
 

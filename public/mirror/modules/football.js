@@ -1,6 +1,6 @@
 // Football renderer: matchday results/fixtures with live scores, league table,
 // upcoming matches and an "only my team" card.
-import { esc } from '../renderers.js';
+import { esc, setHtml } from '../renderers.js';
 
 // Pick which matches to show when there are more than `max` (cup rounds):
 // live games and the favorite first, then the ones closest to now.
@@ -88,7 +88,7 @@ export default function render(el, mod, ctx) {
     const d = data;
     if (!d) return;
     if (d.needsSetup) {
-      el.innerHTML = `<div class="dim">${t('Please enter a league shortcut in the admin panel.')}</div>`;
+      setHtml(el, `<div class="dim">${t('Please enter a league shortcut in the admin panel.')}</div>`);
       return;
     }
     let html = '';
@@ -108,7 +108,7 @@ export default function render(el, mod, ctx) {
       }
       if (d.table?.rows?.length) html += sub(t('Table')) + tableHtml(d.table);
     }
-    el.innerHTML = `<div class="fb">${html || `<div class="dim">${t('No matches')}</div>`}</div>`;
+    setHtml(el, `<div class="fb">${html || `<div class="dim">${t('No matches')}</div>`}</div>`);
   };
 
   // Re-render once a minute so "Today/Tomorrow" labels stay correct.

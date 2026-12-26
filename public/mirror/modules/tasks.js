@@ -1,5 +1,5 @@
 // Tasks & shopping list renderer.
-import { esc } from '../renderers.js';
+import { esc, setHtml } from '../renderers.js';
 
 const box = '<svg class="ico tasks-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="3.5"/></svg>';
 const PRIO_CLASS = ['', 'p1', 'p2', 'p3'];
@@ -38,7 +38,7 @@ export default function render(el, mod, ctx) {
     if (!d) return;
     const staleNote = d.stale ? `<div class="tasks-stale dim small">${esc(t('Last update: {when}', { when: `${ctx.fmt.dayLabel(ctx.fmt.dayKey(new Date(d.receivedAt)))} ${ctx.fmt.time(new Date(d.receivedAt))}` }))}</div>` : '';
     if (!d.items.length) {
-      el.innerHTML = `<div class="dim">${esc(t('Nothing to do'))}</div>${staleNote}`;
+      setHtml(el, `<div class="dim">${esc(t('Nothing to do'))}</div>${staleNote}`);
       return;
     }
     const now = new Date();
@@ -54,7 +54,7 @@ export default function render(el, mod, ctx) {
       })
       .join('');
     const more = s.showCount && d.total > d.items.length ? `<div class="tasks-more dim small">${esc(t('+ {n} more', { n: d.total - d.items.length }))}</div>` : '';
-    el.innerHTML = `<ul class="tasks-list style-${esc(s.listStyle)} layout-${esc(s.layout || 'list')}">${rows}</ul>${more}${staleNote}`;
+    setHtml(el, `<ul class="tasks-list style-${esc(s.listStyle)} layout-${esc(s.layout || 'list')}">${rows}</ul>${more}${staleNote}`);
   };
 
   return {

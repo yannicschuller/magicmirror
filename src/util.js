@@ -1,12 +1,31 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 const UA = 'MagicMirror/1.0 (+https://github.com/yannicschuller/magicmirror)';
 
+// Error messages end up on the mirror: they never contain the URL (private calendar links,
+// passwords) – fetch() itself would put it there.
 export async function fetchRaw(url, { timeout = 15000, headers = {}, ...opts } = {}) {
-  const res = await fetch(url, {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error('Invalid URL');
+  }
+  const auth = {};
+  if (u.username || u.password) {
+    // https://user:password@host – fetch() refuses such URLs
+    auth.Authorization = `Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}`;
+    u.username = u.password = '';
+  }
+  const res = await fetch(u.href, {
     ...opts,
-    headers: { 'User-Agent': UA, ...headers },
+    headers: { 'User-Agent': UA, ...auth, ...headers },
     signal: AbortSignal.timeout(timeout),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+  if (!res.ok) {
+    res.body?.cancel?.().catch(() => {}); // free the connection
+    throw new Error(`HTTP ${res.status} from ${u.host}`);
+  }
   return res;
 }
 
@@ -15,34 +34,77 @@ export async function fetchJson(url, opts) {
 }
 
 export async function fetchText(url, opts) {
-  return (await fetchRaw(url, opts)).text();
+  const res = await fetchRaw(url, opts);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  // feeds in ISO-8859-1 / windows-1252: from the header or the XML declaration
+  const charset = /charset=["']?([\w-]+)/i.exec(res.headers.get('content-type') || '')?.[1]
+    || /^\s*<\?xml[^>]*encoding=["']([\w-]+)/i.exec(bytes.subarray(0, 200).toString('latin1'))?.[1];
+  try {
+    return new TextDecoder(charset || 'utf-8').decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes); // unknown charset
+  }
 }
 
 // Small TTL cache that deduplicates concurrent requests and can serve stale
 // values when the upstream fails.
 const store = new Map();
 
-export async function cached(key, ttlSeconds, fn) {
+// Which data of the current request is stale: a provider run inside withFreshness() reports the
+// age of old values that cached() served because the source is down – so the mirror can show
+// "As of …" and the admin the problem, although the provider itself succeeded.
+const freshness = new AsyncLocalStorage();
+const SLOW_TTL = 6 * 3600; // reference data (holidays, station lists …) may be old
+const markStale = (hit, ttlSeconds) => {
+  const run = freshness.getStore();
+  if (!run || ttlSeconds > SLOW_TTL || !hit.staleError) return;
+  if (!run.staleAt || hit.stored < run.staleAt) Object.assign(run, { staleAt: hit.stored, error: hit.staleError });
+};
+
+// → { value, staleAt: ms or null, error }
+export async function withFreshness(fn) {
+  const run = { staleAt: null, error: null };
+  const value = await freshness.run(run, fn);
+  return { value, ...run };
+}
+
+// retry: after a failure, wait at least this many seconds before asking again (sources with a
+// tight request limit); without it a failure without older data is retried with the next call.
+export async function cached(key, ttlSeconds, fn, { retry = 0 } = {}) {
   const now = Date.now();
   const hit = store.get(key);
-  if (hit && hit.value !== undefined && hit.expires > now) return hit.value;
-  if (hit && hit.pending) return hit.pending;
+  if (hit && hit.value !== undefined && hit.expires > now) {
+    markStale(hit, ttlSeconds);
+    return hit.value;
+  }
+  if (hit && hit.failed && hit.expires > now) throw hit.failed;
+  if (hit && hit.pending) {
+    const value = await hit.pending;
+    markStale(store.get(key) || hit, ttlSeconds);
+    return value;
+  }
   const pending = (async () => {
     try {
-      const value = await fn();
-      store.set(key, { value, expires: Date.now() + ttlSeconds * 1000, stored: Date.now() });
+      // built from older data itself (a cached() inside fn): passes its age on
+      const { value, staleAt, error } = await withFreshness(fn);
+      const fresh = { value, expires: Date.now() + ttlSeconds * 1000, stored: staleAt || Date.now(), staleError: error };
+      store.set(key, fresh);
+      markStale(fresh, ttlSeconds);
       return value;
     } catch (err) {
       if (hit && hit.value !== undefined) {
-        store.set(key, { ...hit, pending: null, expires: Date.now() + Math.min(ttlSeconds, 60) * 1000 });
+        const old = { ...hit, pending: null, expires: Date.now() + (retry || Math.min(ttlSeconds, 60)) * 1000, staleError: err.message };
+        store.set(key, old);
+        markStale(old, ttlSeconds);
         console.warn(`[cache] ${key}: ${err.message} – serving stale data`);
         return hit.value;
       }
-      store.delete(key);
+      if (retry) store.set(key, { failed: err, expires: Date.now() + retry * 1000, stored: Date.now() });
+      else store.delete(key);
       throw err;
     }
   })();
-  store.set(key, { ...(hit || {}), pending });
+  store.set(key, { ...(hit || {}), failed: undefined, pending });
   return pending;
 }
 
@@ -54,7 +116,7 @@ export function uncache(prefix) {
 // Drop old cache entries now and then so the Pi's memory stays small.
 setInterval(() => {
   const limit = Date.now() - 6 * 3600 * 1000;
-  for (const [k, v] of store) if (!v.pending && v.stored < limit) store.delete(k);
+  for (const [k, v] of store) if (!v.pending && v.stored < limit && v.expires < Date.now()) store.delete(k);
 }, 3600 * 1000).unref();
 
 export function haversineKm(lat1, lon1, lat2, lon2) {
