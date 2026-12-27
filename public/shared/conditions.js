@@ -27,6 +27,10 @@ export const CONDITIONS = {
     label: 'Only show while something is playing',
     test: (d) => (d.streams || []).some((s) => s.state === 'playing'),
   },
+  bambulab: {
+    label: 'Only show while a printer is printing (and 30 minutes after)',
+    test: (d, now) => (d.printers || []).some((p) => ['printing', 'preparing', 'paused'].includes(p.state) || (p.finishedAt && now.getTime() - Date.parse(p.finishedAt) < HOUR / 2)),
+  },
   radar: {
     label: 'Only show when rain is falling or coming at your location',
     test: (d) => !!d.summary && d.summary.kind !== 'none',

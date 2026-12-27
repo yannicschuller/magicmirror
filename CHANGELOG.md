@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New module: Bambu Lab – what your 3D printers are doing (progress, time left, layer, temperatures, AMS filament, errors), read directly from the printer in the home network; optionally only shown while something is printing
 - Performance: live camera pictures are only received while their module is on screen (they kept decoding on other pages and with the screen off); unchanged module data is no longer transferred, parsed and drawn again; progress bars of now playing and Tracearr no longer animate all the time; cheaper style calculation; heavy server libraries (AI assistant, single sign-on, night sky) load only when used – about 20 MB less memory
 - Power-saving mode really switches off the weather icon animation and other endless animations
 - Fix: saving in the admin applied some changes on a running mirror only after a reload (order, width, height, new modules, maps moved to full screen); modules with "only show when …" on their own page stayed away after the screen had been off

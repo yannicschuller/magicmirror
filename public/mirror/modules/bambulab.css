@@ -1,0 +1,43 @@
+/* Bambu Lab: one block per printer */
+.mod-bambulab { width: 100%; container-type: inline-size; }
+.mod-bambulab .bl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1em; text-align: left; }
+.mod-bambulab .bl-printer { min-width: 0; }
+.mod-bambulab .bl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .8em; }
+.mod-bambulab .bl-head > span { min-width: 0; overflow-wrap: anywhere; }
+.mod-bambulab .bl-name { font-weight: 600; }
+.mod-bambulab .bl-state { font-size: .85em; color: var(--dim); }
+.mod-bambulab .st-printing .bl-state, .mod-bambulab .st-preparing .bl-state { color: var(--accent); }
+.mod-bambulab .st-finished .bl-state { color: var(--ok); }
+.mod-bambulab .st-paused .bl-state, .mod-bambulab .st-failed .bl-state, .mod-bambulab .bl-fault { color: var(--warn); }
+.mod-bambulab .st-offline .bl-name { opacity: .55; }
+.mod-bambulab .bl-fault { overflow-wrap: anywhere; }
+.mod-bambulab .bl-title { font-size: .9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-bambulab .bl-prog { display: flex; align-items: center; gap: .7em; }
+.mod-bambulab .bl-bar { flex: 1 1 auto; height: .3em; border-radius: 1em; background: rgba(255, 255, 255, .15); overflow: hidden; }
+.mod-bambulab .bl-bar i { display: block; width: 100%; height: 100%; background: var(--accent); transform-origin: 0 50%; }
+.mod-bambulab .st-paused .bl-bar i { background: var(--warn); }
+.mod-bambulab .bl-pct { flex: none; font-size: 1.3em; font-weight: 300; font-variant-numeric: tabular-nums; }
+.mod-bambulab .bl-line { display: flex; flex-wrap: wrap; gap: 0 1em; font-variant-numeric: tabular-nums; }
+.mod-bambulab .bl-item { min-width: 0; overflow-wrap: anywhere; }
+.mod-bambulab .bl-temps, .mod-bambulab .bl-spools { margin-top: .25em; }
+.mod-bambulab .bl-target { opacity: .7; }
+.mod-bambulab .bl-spools { display: flex; flex-wrap: wrap; gap: .1em .9em; color: var(--dim); }
+.mod-bambulab .bl-spool { display: inline-flex; align-items: center; gap: .35em; min-width: 0; overflow-wrap: anywhere; }
+.mod-bambulab .bl-spool.on { color: var(--fg); font-weight: 600; }
+/* the ring keeps black filament visible on the mirror */
+.mod-bambulab .bl-dot { flex: none; box-sizing: border-box; width: .8em; height: .8em; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .45); }
+.mod-bambulab .bl-dot.none { border-style: dashed; }
+.mod-bambulab .bl-spool.on .bl-dot { box-shadow: 0 0 0 2px #000, 0 0 0 3px var(--accent); }
+.mod-bambulab .bl-remain { font-weight: 300; opacity: .8; }
+
+/* right, centre and bar areas: one block following the area's alignment */
+.region[data-region$='right'] .mod-bambulab .bl,
+.region[data-region$='center'] .mod-bambulab .bl,
+.region[data-region$='bar'] .mod-bambulab .bl { width: fit-content; max-width: 100%; min-width: min(18em, 100%); }
+.region[data-region$='right'] .mod-bambulab .bl { margin-left: auto; }
+.region[data-region$='center'] .mod-bambulab .bl, .region[data-region$='bar'] .mod-bambulab .bl { margin-left: auto; margin-right: auto; }
+
+@container (max-width: 10em) {
+  .mod-bambulab .bl-title { white-space: normal; overflow-wrap: anywhere; }
+  .mod-bambulab .bl-pct { font-size: 1em; }
+}

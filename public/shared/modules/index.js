@@ -20,5 +20,6 @@ import nowplaying from './nowplaying.js';
 import status from './status.js';
 import tracearr from './tracearr.js';
 import radar from './radar.js';
+import bambulab from './bambulab.js';
 
-export default [news, homeassistant, tasks, fuel, sky, football, calendar, countdown, parcels, airpollen, bikes, nightsky, pistatus, network, github, energy, nowplaying, status, tracearr, radar];
+export default [news, homeassistant, tasks, fuel, sky, football, calendar, countdown, parcels, airpollen, bikes, nightsky, pistatus, network, github, energy, nowplaying, status, tracearr, radar, bambulab];
